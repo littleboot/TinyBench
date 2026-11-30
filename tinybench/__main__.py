@@ -10,6 +10,7 @@ from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg, NavigationToolb
 from matplotlib.figure import Figure
 from serial.tools.list_ports import comports
 
+from .calibration import Calibration, db, vswr
 from .device import Sweep, acquire
 
 
@@ -19,7 +20,10 @@ class Bench:
         root.title('TinyBench  /  miniVNA tiny')
         root.geometry('1050x690')
         self.pool = ThreadPoolExecutor(max_workers=1)
-        self.trace = self.reference = None
+        self.traces = {}
+        self.calibrations = {}
+        self.reference = None
+        self.sequence = 0
         self.busy = False
         root.protocol('WM_DELETE_WINDOW', self.close)
         head = tk.Frame(root, bg='#14283b', padx=20, pady=14)
@@ -41,8 +45,8 @@ class Bench:
             return var
         self.port = field('Source', 'COM32', sorted({'COM32', *(p.device for p in comports())})+['Simulator'])
         self.mode = field('Measurement', 'Reflection', ['Reflection', 'Transmission'])
-        self.low = field('Start / MHz', '10')
-        self.high = field('Stop / MHz', '100')
+        self.low = field('Start / MHz', '2400')
+        self.high = field('Stop / MHz', '2483.5')
         self.points = field('Points', '201')
         self.run = ttk.Button(bar, text='Run sweep', command=self.scan)
         self.run.pack(side='left', padx=10)
@@ -56,88 +60,164 @@ class Bench:
         actions = ttk.Frame(root)
         actions.pack(side='bottom', fill='x')
         NavigationToolbar2Tk(self.canvas, actions, pack_toolbar=False).pack(side='left')
-        self.buttons = []
-        for name, callback in [('Export CSV', self.export), ('Clear reference', self.clear), ('Use as reference', self.capture)]:
-            btn = ttk.Button(actions, text=name, command=callback, state='disabled')
-            btn.pack(side='right', padx=3)
-            self.buttons.append(btn)
+        ttk.Button(actions, text='Export plotted CSV', command=self.export).pack(side='right')
+        panel = ttk.Frame(root, padding=8)
+        panel.pack(side='left', fill='y')
+        self.cal_button = ttk.Button(panel, text='Calibrate: Open / Short / Load', command=self.calibrate)
+        self.cal_button.pack(fill='x')
+        self.cal_state = tk.StringVar()
+        ttk.Label(panel, textvariable=self.cal_state).pack(anchor='w')
+        for var in (self.port,self.mode,self.low,self.high,self.points):
+            var.trace_add('write', lambda *_: self.update_cal_state())
+        self.update_cal_state()
+        ttk.Label(panel,text='Next measurement name').pack(anchor='w',pady=(14,0))
+        self.name = tk.StringVar()
+        ttk.Entry(panel,textvariable=self.name).pack(fill='x')
+        ttk.Label(panel,text='Measurements').pack(anchor='w',pady=(12,0))
+        self.listing = tk.Listbox(panel,width=27,height=9,exportselection=False)
+        self.listing.pack(fill='x'); self.listing.bind('<<ListboxSelect>>', lambda _: self.draw())
+        for label, fn in [('Set selected as reference', self.set_reference), ('Clear reference', self.clear_reference), ('Remove selected', self.remove)]:
+            ttk.Button(panel,text=label,command=fn).pack(fill='x',pady=1)
+        self.metric = tk.StringVar(value='Magnitude')
+        metric = ttk.Combobox(panel,state='readonly',textvariable=self.metric,values=['Magnitude','VSWR','Difference to reference'])
+        metric.pack(fill='x',pady=6); metric.bind('<<ComboboxSelected>>',lambda _: self.draw())
+        self.info = tk.StringVar()
+        ttk.Label(panel,textvariable=self.info,wraplength=200).pack(anchor='w')
         self.canvas.get_tk_widget().pack(fill='both', expand=True)
         self.draw()
 
-    def scan(self):
+    def settings(self):
+        return self.port.get(), Sweep(round(float(self.low.get())*1e6), round(float(self.high.get())*1e6), int(self.points.get()), self.mode.get())
+
+    def update_cal_state(self):
         try:
-            spec = Sweep(round(float(self.low.get())*1e6), round(float(self.high.get())*1e6), int(self.points.get()), self.mode.get())
-        except (ValueError, OverflowError) as exc:
-            messagebox.showerror('Invalid sweep', str(exc)); return
-        source = self.port.get()
+            key = self.settings()
+            text = 'OSL active on this grid' if key in self.calibrations else 'Uncalibrated grid'
+        except (ValueError, OverflowError):
+            text = 'Invalid grid'
+        self.cal_state.set(text)
+
+    def start_job(self, key, standard, done):
         self.busy = True
-        self.run.configure(state='disabled')
-        self.status.set(f'Acquiring {spec.points} points from {source} ...')
-        future = self.pool.submit(acquire, source, spec)
+        for w in (self.run,self.cal_button): w.configure(state='disabled')
+        self.status.set(f'Acquiring {standard or "measurement"} on {key[0]} ...')
+        future = self.pool.submit(acquire,*key,standard=standard,variant=self.sequence)
         def finish():
             if not future.done():
-                self.root.after(50, finish); return
+                self.root.after(50,finish); return
             self.busy = False
-            self.run.configure(state='normal')
+            for w in (self.run,self.cal_button): w.configure(state='normal')
             try:
                 identity, values = future.result()
-            except Exception as exc:
-                self.status.set(f'Sweep failed: {exc}'); return
-            self.trace = (source, spec, values)
-            self.status.set(f'{source}  |  {identity}  |  {spec.points} points acquired')
-            self.draw()
+                self.status.set(f'{key[0]} | {identity} | {key[1].points} points')
+                done(values)
+            except (OSError,ValueError) as exc:
+                self.status.set(f'Acquisition failed: {exc}')
         finish()
 
-    def capture(self):
-        self.reference = self.trace
+    def calibrate(self):
+        try:
+            key = self.settings()
+            if key[1].mode != 'Reflection': raise ValueError('OSL requires Reflection mode.')
+        except (ValueError,OverflowError) as exc:
+            messagebox.showerror('Calibration',str(exc)); return
+        captures = []
+        def advance():
+            if len(captures)==3:
+                self.calibrations[key] = Calibration.solve(*captures)
+                self.update_cal_state(); self.status.set('OSL complete. Connect the antenna at the same calibration plane.'); return
+            standard = ('Open','Short','Load')[len(captures)]
+            if not messagebox.askokcancel('Reflection calibration',f'{key[0]} | Step {len(captures)+1}/3: {standard}\nConnect the {standard} standard at the antenna connector (50 ohm for Load), then press OK.'):
+                self.status.set('Calibration cancelled; previous calibration unchanged.'); return
+            def store(values):
+                captures.append(values); advance()
+            self.start_job(key,standard,store)
+        advance()
+
+    def scan(self):
+        try: key = self.settings()
+        except (ValueError,OverflowError) as exc:
+            messagebox.showerror('Invalid sweep',str(exc)); return
+        name = self.name.get().strip() or 'Sweep'
+        cal = self.calibrations.get(key)
+        def store(raw):
+            self.sequence += 1
+            label = f'{self.sequence}: {name}'
+            self.traces[label] = (key, cal.id if cal else None, raw, cal.correct(raw) if cal else raw)
+            self.listing.insert('end',label); self.listing.selection_clear(0,'end')
+            self.listing.selection_set('end'); self.listing.see('end'); self.draw()
+        self.start_job(key,None,store)
+
+    def selected(self):
+        sel = self.listing.curselection()
+        return self.listing.get(sel[0]) if sel else None
+
+    def set_reference(self):
+        if self.selected(): self.reference = self.selected(); self.draw()
+
+    def clear_reference(self):
+        self.reference = None; self.draw()
+
+    def remove(self):
+        label = self.selected()
+        if not label: return
+        del self.traces[label]; self.listing.delete(self.listing.curselection()[0])
+        if self.reference == label: self.reference = None
+        if self.traces: self.listing.selection_set('end')
         self.draw()
 
-    def clear(self):
-        self.reference = None
-        self.draw()
-
-    def rows(self):
-        source, spec, values = self.trace
-        relative = self.reference is not None and self.reference[:2] == (source,spec)
-        for i, (f,z) in enumerate(zip(spec.frequencies(), values)):
-            v = z
-            if relative:
-                ref = self.reference[2][i]
-                v = z/ref if ref else complex(math.nan,math.nan)
-            mag = 20*math.log10(abs(v)) if abs(v)>0 else math.nan
-            yield f, z.real, z.imag, mag, math.degrees(cmath.phase(v)) if v else math.nan
+    def series(self):
+        active = self.traces.get(self.selected())
+        ref = self.traces.get(self.reference)
+        metric = self.metric.get()
+        if not active: return
+        for label, trace in self.traces.items():
+            if trace[:2] != active[:2]: continue
+            if metric == 'VSWR' and not trace[1]: continue
+            values = trace[3]
+            if metric == 'Difference to reference':
+                if not ref or ref[:2] != trace[:2]: continue
+                values = [z/r if r else complex(math.nan,math.nan) for z,r in zip(values,ref[3])]
+            y = [vswr(z) if metric=='VSWR' else db(z) for z in values]
+            phase = [math.degrees(cmath.phase(z)) if z else math.nan for z in values]
+            yield label,trace,y,phase
 
     def draw(self):
-        for ax in (self.mag, self.phase):
+        for ax in (self.mag,self.phase):
             ax.clear(); ax.grid(alpha=.22); ax.spines[['right','top']].set_visible(False)
-        self.phase.set_xlabel('Frequency (MHz)')
-        self.phase.set_ylabel('Phase (degrees)')
-        relative = self.trace and self.reference and self.trace[:2] == self.reference[:2]
-        self.mag.set_ylabel('Relative magnitude (dB)' if relative else 'Magnitude (dB re 1 count)')
-        title = 'No sweep yet'
-        if self.trace:
-            f, _, _, m, p = zip(*self.rows())
-            for ax, y, color in [(self.mag,m,'#007d76'),(self.phase,p,'#466bb0')]:
-                ax.plot([v/1e6 for v in f], y, color=color, linewidth=1.6)
-            title = f'{self.trace[0]}  /  {self.trace[1].mode}  /  ' + ('Reference normalized' if relative else 'Raw detector response')
-            if self.reference and not relative:
-                title += ' (reference grid or source differs)'
-            for i,btn in enumerate(self.buttons):
-                btn.configure(state='disabled' if i==1 and not self.reference else 'normal')
-        self.mag.set_title(title, loc='left')
-        self.canvas.draw_idle()
+        metric = self.metric.get()
+        active = self.traces.get(self.selected())
+        self.ylabel = {'VSWR':'VSWR (50 ohm)','Difference to reference':'Magnitude difference (dB)','Magnitude':'S11 (dB)' if active and active[1] else 'Magnitude (dB re 1 count)'}[metric]
+        self.mag.set_ylabel(self.ylabel); self.phase.set_xlabel('Frequency (MHz)')
+        self.phase.set_ylabel('Relative phase (deg)' if metric=='Difference to reference' else 'Phase (deg)')
+        count = 0
+        for label,trace,y,phase in self.series():
+            x = [v/1e6 for v in trace[0][1].frequencies()]; ref = label==self.reference
+            line, = self.mag.plot(x,y,'--' if ref else '-',label=label+(' [ref]' if ref else ''))
+            self.phase.plot(x,phase,'--' if ref else '-',color=line.get_color()); count+=1
+        if count: self.mag.legend(fontsize='small')
+        title = 'Run a sweep to start' if not active else f'{active[0][0]} / {active[0][1].mode} / ' + ('OSL corrected' if active[1] else 'Raw detector')
+        self.mag.set_title(title,loc='left')
+        note = f'{count}/{len(self.traces)} plotted (same source, grid and calibration).\nReference: {self.reference or "none"}'
+        if active and not count: note += '\nSelect a compatible reference.' if metric.startswith('Difference') else '\nVSWR requires calibrated reflection.'
+        if active and active[1]:
+            valid = [(abs(z),f) for f,z in zip(active[0][1].frequencies(),active[3]) if math.isfinite(abs(z))]
+            if valid:
+                r,f = min(valid); note += f'\nSelected: best S11 {db(r):.1f} dB at {f/1e6:.2f} MHz.'
+        self.info.set(note); self.canvas.draw_idle()
 
     def export(self):
-        path = filedialog.asksaveasfilename(defaultextension='.csv', filetypes=[('CSV','*.csv')])
-        if path:
-            try:
-                with open(path,'w',newline='',encoding='utf-8') as out:
-                    writer = csv.writer(out)
-                    relative = self.reference and self.reference[:2] == self.trace[:2]
-                    writer.writerow(['source','mode','frequency_hz','raw_i','raw_q','relative_db' if relative else 'db_re_1_count','relative_phase_deg' if relative else 'raw_phase_deg'])
-                    writer.writerows((self.trace[0],self.trace[1].mode,*row) for row in self.rows())
-            except OSError as exc:
-                messagebox.showerror('Export failed',str(exc))
+        rows = list(self.series())
+        if not rows: return
+        path = filedialog.asksaveasfilename(defaultextension='.csv',filetypes=[('CSV','*.csv')])
+        if not path: return
+        try:
+            with open(path,'w',newline='',encoding='utf-8') as out:
+                w = csv.writer(out)
+                w.writerow(['measurement','reference','source','mode','calibration','frequency_hz','raw_i','raw_q',self.ylabel,self.phase.get_ylabel()])
+                for label,(key,cal,raw,_),y,phase in rows:
+                    w.writerows((label,self.reference or '',key[0],key[1].mode,cal or 'raw',f,z.real,z.imag,a,b) for f,z,a,b in zip(key[1].frequencies(),raw,y,phase))
+        except OSError as exc: messagebox.showerror('Export failed',str(exc))
 
     def close(self):
         if self.busy:
