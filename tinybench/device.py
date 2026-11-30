@@ -1,0 +1,57 @@
+"""miniVNA Tiny sweep protocol, using the default 10 Hz synthesizer units."""
+from dataclasses import dataclass
+from math import cos, sin, pi
+
+import serial
+
+
+@dataclass(frozen=True)
+class Sweep:
+    start: int
+    stop: int
+    points: int
+    mode: str
+
+    def __post_init__(self):
+        if self.mode not in ('Reflection', 'Transmission'):
+            raise ValueError('Select a measurement mode.')
+        if not 1_000_000 <= self.start < self.stop <= 3_000_000_000:
+            raise ValueError('Enter an increasing range between 1 and 3000 MHz.')
+        if not 2 <= self.points <= 2001:
+            raise ValueError('Choose between 2 and 2001 points.')
+        if self.start % 10 or self.stop % 10 or self.stop-self.start < 10*(self.points-1):
+            raise ValueError('Use 10 Hz endpoint resolution and at least 10 Hz per step.')
+
+    def frequencies(self):
+        step = (self.stop-self.start)//(self.points-1)
+        return [self.start+i*step for i in range(self.points)]
+
+    def command(self):
+        mode = 7 if self.mode == 'Reflection' else 6
+        return f'{mode}\r{self.start//10}\r{self.stop//10}\r{self.points}\r\r'.encode('ascii')
+
+
+def decode(payload: bytes, points: int) -> list[complex]:
+    if len(payload) != points*12:
+        raise IOError(f'Incomplete sweep: received {len(payload)} of {points*12} bytes.')
+    words = [int.from_bytes(payload[i:i+3], 'little') for i in range(0,len(payload),3)]
+    return [complex(a-c,b-d)/2 for a,b,c,d in zip(*[iter(words)]*4)]
+
+
+def acquire(port: str, sweep: Sweep) -> tuple[str, list[complex]]:
+    if port == 'Simulator':
+        data = []
+        for f in sweep.frequencies():
+            x = 2*pi*f/100_000_000
+            response = complex(cos(x),sin(x))
+            data.append(80000*(1 + (0.87 if sweep.mode=='Reflection' else 0.4)*response))
+        return 'Simulator', data
+    with serial.Serial(port, 921600, timeout=1.5, write_timeout=2) as device:
+        device.reset_input_buffer()
+        device.write(b'9\r')
+        identity = device.read_until(b'\n', 128).decode('ascii', 'replace').strip()
+        if 'tiny' not in identity.lower():
+            raise IOError('No miniVNA Tiny firmware response. Check port and close vna/J.')
+        device.write(sweep.command())
+        device.timeout = 4 + sweep.points*0.02
+        return identity, decode(device.read(12*sweep.points), sweep.points)
