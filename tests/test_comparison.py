@@ -13,6 +13,8 @@ class ComparisonTests(unittest.TestCase):
         root.withdraw()
         app = Bench(root)
         self.addCleanup(app.close)
+        spec = app.settings()[1]
+        self.assertEqual((spec.start, spec.stop), (2_000_000_000, 3_000_000_000))
         def wait():
             deadline = monotonic()+10
             while app.busy and monotonic()<deadline:

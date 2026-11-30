@@ -16,7 +16,7 @@ python -m venv .venv
 
 ### Comparing 2.4 GHz antennas
 
-1. Select COM32, Reflection, and the desired sweep grid. Defaults cover 2400-2483.5 MHz. The Tiny is limited to 3 GHz: it cannot test 5 or 6 GHz Wi-Fi.
+1. Select COM32, Reflection, and the desired sweep grid. The default is 2000-3000 MHz (2-3 GHz). For a closer look at 2.4 GHz Wi-Fi, enter 2400-2483.5 MHz before calibrating. The Tiny is limited to 3 GHz: it cannot test 5 or 6 GHz Wi-Fi.
 2. Click **Calibrate: Open / Short / Load**. Connect a standard at the end of the actual test cable/adapters, then click its capture button. Capture Open, Short and Load in any order; click again to retake. Choose **Save and activate** when all three are captured. Use a suitable RF calibration kit with a 50-ohm load. The model assumes ideal standards; it does not compensate kit-specific delay or parasitics. Do not use a loose wire as a GHz short.
 3. Connect the first disconnected, unpowered antenna at that same plane. Enter a recognizable name and run a sweep. Repeat for the other antennas without changing the cable, settings, mounting, or nearby objects. Recalibrate if the setup changes. As a sanity check, measure an independent known termination before comparing unknowns.
 4. The list retains each sweep. Select any row to plot all measurements with the same source, mode, frequency grid and calibration. Set a row as reference to mark it with a dashed line. **Difference to reference** shows the complex ratio in dB and phase; negative dB means less reflected amplitude than the reference for calibrated reflection. **Magnitude** and **VSWR** remain absolute views. Values above unity reflection are not clipped into plausible passive VSWR readings.

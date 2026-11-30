@@ -10,7 +10,7 @@ from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg, NavigationToolb
 from matplotlib.figure import Figure
 from serial.tools.list_ports import comports
 
-from . import cal_dialog, library, smith
+from . import cal_dialog, library, smith, theme
 from .calibration import db, vswr
 from .device import Sweep, acquire
 
@@ -18,6 +18,7 @@ from .device import Sweep, acquire
 class Bench:
     def __init__(self, root):
         self.root = root
+        theme.apply(root)
         root.title('TinyBench  /  miniVNA tiny')
         root.geometry('1050x690')
         self.pool = ThreadPoolExecutor(max_workers=1)
@@ -47,12 +48,12 @@ class Bench:
             return var
         self.port = field('Source', 'COM32', sorted({'COM32', *(p.device for p in comports())})+['Simulator'])
         self.mode = field('Measurement', 'Reflection', ['Reflection', 'Transmission'])
-        self.low = field('Start / MHz', '2400')
-        self.high = field('Stop / MHz', '2483.5')
+        self.low = field('Start / MHz', '2000')
+        self.high = field('Stop / MHz', '3000')
         self.points = field('Points', '201')
         self.run = ttk.Button(bar, text='Run sweep', command=self.scan)
         self.run.pack(side='left', padx=10)
-        self.fig = Figure(layout='constrained', facecolor='#f6f8fa')
+        self.fig = Figure(layout='constrained')
         self.mag, self.phase = self.fig.subplots(2, sharex=True)
         self.smith_ax = self.fig.add_subplot(111); self.smith_ax.set_visible(False)
         self.canvas = FigureCanvasTkAgg(self.fig, root)
