@@ -10,7 +10,8 @@ from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg, NavigationToolb
 from matplotlib.figure import Figure
 from serial.tools.list_ports import comports
 
-from .calibration import Calibration, db, vswr
+from . import cal_dialog, library, smith
+from .calibration import db, vswr
 from .device import Sweep, acquire
 
 
@@ -22,6 +23,7 @@ class Bench:
         self.pool = ThreadPoolExecutor(max_workers=1)
         self.traces = {}
         self.calibrations = {}
+        self.folder = library.library_path()
         self.reference = None
         self.sequence = 0
         self.busy = False
@@ -52,6 +54,7 @@ class Bench:
         self.run.pack(side='left', padx=10)
         self.fig = Figure(layout='constrained', facecolor='#f6f8fa')
         self.mag, self.phase = self.fig.subplots(2, sharex=True)
+        self.smith_ax = self.fig.add_subplot(111); self.smith_ax.set_visible(False)
         self.canvas = FigureCanvasTkAgg(self.fig, root)
         footer = ttk.Frame(root, padding=8)
         footer.pack(side='bottom', fill='x')
@@ -65,6 +68,7 @@ class Bench:
         panel.pack(side='left', fill='y')
         self.cal_button = ttk.Button(panel, text='Calibrate: Open / Short / Load', command=self.calibrate)
         self.cal_button.pack(fill='x')
+        ttk.Button(panel,text='Stored calibrations...',command=lambda: cal_dialog.browse(self)).pack(fill='x')
         self.cal_state = tk.StringVar()
         ttk.Label(panel, textvariable=self.cal_state).pack(anchor='w')
         for var in (self.port,self.mode,self.low,self.high,self.points):
@@ -79,7 +83,7 @@ class Bench:
         for label, fn in [('Set selected as reference', self.set_reference), ('Clear reference', self.clear_reference), ('Remove selected', self.remove)]:
             ttk.Button(panel,text=label,command=fn).pack(fill='x',pady=1)
         self.metric = tk.StringVar(value='Magnitude')
-        metric = ttk.Combobox(panel,state='readonly',textvariable=self.metric,values=['Magnitude','VSWR','Difference to reference'])
+        metric = ttk.Combobox(panel,state='readonly',textvariable=self.metric,values=['Magnitude','VSWR','Difference to reference','Smith chart'])
         metric.pack(fill='x',pady=6); metric.bind('<<ComboboxSelected>>',lambda _: self.draw())
         self.info = tk.StringVar()
         ttk.Label(panel,textvariable=self.info,wraplength=200).pack(anchor='w')
@@ -121,18 +125,7 @@ class Bench:
             if key[1].mode != 'Reflection': raise ValueError('OSL requires Reflection mode.')
         except (ValueError,OverflowError) as exc:
             messagebox.showerror('Calibration',str(exc)); return
-        captures = []
-        def advance():
-            if len(captures)==3:
-                self.calibrations[key] = Calibration.solve(*captures)
-                self.update_cal_state(); self.status.set('OSL complete. Connect the antenna at the same calibration plane.'); return
-            standard = ('Open','Short','Load')[len(captures)]
-            if not messagebox.askokcancel('Reflection calibration',f'{key[0]} | Step {len(captures)+1}/3: {standard}\nConnect the {standard} standard at the antenna connector (50 ohm for Load), then press OK.'):
-                self.status.set('Calibration cancelled; previous calibration unchanged.'); return
-            def store(values):
-                captures.append(values); advance()
-            self.start_job(key,standard,store)
-        advance()
+        return cal_dialog.Capture(self,key)
 
     def scan(self):
         try: key = self.settings()
@@ -173,13 +166,15 @@ class Bench:
         if not active: return
         for label, trace in self.traces.items():
             if trace[:2] != active[:2]: continue
-            if metric == 'VSWR' and not trace[1]: continue
+            if metric in ('VSWR','Smith chart') and not trace[1]: continue
             values = trace[3]
             if metric == 'Difference to reference':
                 if not ref or ref[:2] != trace[:2]: continue
                 values = [z/r if r else complex(math.nan,math.nan) for z,r in zip(values,ref[3])]
             y = [vswr(z) if metric=='VSWR' else db(z) for z in values]
             phase = [math.degrees(cmath.phase(z)) if z else math.nan for z in values]
+            if metric == 'Smith chart':
+                y, phase = [z.real for z in values], [z.imag for z in values]
             yield label,trace,y,phase
 
     def draw(self):
@@ -187,19 +182,25 @@ class Bench:
             ax.clear(); ax.grid(alpha=.22); ax.spines[['right','top']].set_visible(False)
         metric = self.metric.get()
         active = self.traces.get(self.selected())
-        self.ylabel = {'VSWR':'VSWR (50 ohm)','Difference to reference':'Magnitude difference (dB)','Magnitude':'S11 (dB)' if active and active[1] else 'Magnitude (dB re 1 count)'}[metric]
+        is_smith = metric == 'Smith chart'
+        self.smith_ax.set_visible(is_smith)
+        for ax in (self.mag,self.phase): ax.set_visible(not is_smith)
+        if is_smith: smith.grid(self.smith_ax)
+        self.ylabel = {'Smith chart':'S11_real','VSWR':'VSWR (50 ohm)','Difference to reference':'Magnitude difference (dB)','Magnitude':'S11 (dB)' if active and active[1] else 'Magnitude (dB re 1 count)'}[metric]
         self.mag.set_ylabel(self.ylabel); self.phase.set_xlabel('Frequency (MHz)')
         self.phase.set_ylabel('Relative phase (deg)' if metric=='Difference to reference' else 'Phase (deg)')
         count = 0
         for label,trace,y,phase in self.series():
             x = [v/1e6 for v in trace[0][1].frequencies()]; ref = label==self.reference
+            if is_smith:
+                self.smith_ax.plot(y,phase,'--' if ref else '-', label=label+(' [ref]' if ref else '')); count+=1; continue
             line, = self.mag.plot(x,y,'--' if ref else '-',label=label+(' [ref]' if ref else ''))
             self.phase.plot(x,phase,'--' if ref else '-',color=line.get_color()); count+=1
-        if count: self.mag.legend(fontsize='small')
+        if count: (self.smith_ax if is_smith else self.mag).legend(fontsize='small')
         title = 'Run a sweep to start' if not active else f'{active[0][0]} / {active[0][1].mode} / ' + ('OSL corrected' if active[1] else 'Raw detector')
         self.mag.set_title(title,loc='left')
         note = f'{count}/{len(self.traces)} plotted (same source, grid and calibration).\nReference: {self.reference or "none"}'
-        if active and not count: note += '\nSelect a compatible reference.' if metric.startswith('Difference') else '\nVSWR requires calibrated reflection.'
+        if active and not count: note += '\nSelect a compatible reference.' if metric.startswith('Difference') else f'\n{metric} requires calibrated reflection.'
         if active and active[1]:
             valid = [(abs(z),f) for f,z in zip(active[0][1].frequencies(),active[3]) if math.isfinite(abs(z))]
             if valid:
@@ -214,7 +215,7 @@ class Bench:
         try:
             with open(path,'w',newline='',encoding='utf-8') as out:
                 w = csv.writer(out)
-                w.writerow(['measurement','reference','source','mode','calibration','frequency_hz','raw_i','raw_q',self.ylabel,self.phase.get_ylabel()])
+                w.writerow(['measurement','reference','source','mode','calibration','frequency_hz','raw_i','raw_q',self.ylabel,'S11_imag' if self.metric.get()=='Smith chart' else self.phase.get_ylabel()])
                 for label,(key,cal,raw,_),y,phase in rows:
                     w.writerows((label,self.reference or '',key[0],key[1].mode,cal or 'raw',f,z.real,z.imag,a,b) for f,z,a,b in zip(key[1].frequencies(),raw,y,phase))
         except OSError as exc: messagebox.showerror('Export failed',str(exc))
