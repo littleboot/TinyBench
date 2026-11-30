@@ -54,4 +54,4 @@ Use the magnitude and phase checkboxes independently. Under **Automatic checks..
 
 Use **Axis scaling...** for fixed frequency, magnitude and phase limits. Leave both fields blank for Auto. Display limits do not change acquired data or acceptance checks. For calibrated passive antennas, S11 is typically negative in dB; return loss has the opposite sign. Raw detector dB are not S11.
 
-TinyBench starts fullscreen. Press Esc for a window or F11 to toggle fullscreen. On a transient calibration read failure, TinyBench retries the failed sweep up to twice. Only complete frames enter the average; retry counts are saved with the capture statistics.
+TinyBench starts in a maximized Windows window with its title bar and taskbar available. F11 toggles optional borderless fullscreen; Esc exits it. On a transient calibration read failure, TinyBench retries the failed sweep up to twice. Only complete frames enter the average; retry counts are saved with the capture statistics.

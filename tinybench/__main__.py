@@ -23,7 +23,7 @@ class Bench:
         theme.apply(root)
         root.title('TinyBench  /  miniVNA tiny')
         root.geometry('1050x690')
-        root.attributes('-fullscreen', True)
+        root.state('zoomed')
         root.bind('<Escape>', lambda _: root.attributes('-fullscreen', False))
         root.bind('<F11>', lambda _: root.attributes('-fullscreen', not root.attributes('-fullscreen')))
         self.pool = ThreadPoolExecutor(max_workers=1)
