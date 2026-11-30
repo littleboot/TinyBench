@@ -53,6 +53,8 @@ class Capture:
         total = int(self.repeats.get())
         avg = SweepAverage(self.key[1].points)
         started = monotonic()
+        retries = 0
+        retry_total = 0
         self.stopping = False
         self.selector.configure(state='disabled')
         self.stop.configure(state='normal')
@@ -67,14 +69,26 @@ class Capture:
             self.stop.configure(state='disabled')
             if len(self.samples)==3: self.apply.configure(state='normal')
 
-        def run():
+        def failed(error):
+            nonlocal retries, retry_total
+            if self.stopping:
+                finish('Stopped. Partial average discarded.'); return
+            if retries >= 2:
+                finish(f'{standard} stopped on sweep {avg.count+1}/{total} after 3 attempts: {error}. Check the cable and port before retrying.'); return
+            retries += 1
+            retry_total += 1
+            run(error)
+
+        def run(error=None):
             eta = (monotonic()-started)*(total-avg.count)/avg.count if avg.count else None
             suffix = f' | about {eta:.0f} s left' if eta is not None else ''
+            if error: suffix += f' | retry {retries}/2: {error}'
             self.feedback.set(f'{standard}: sweep {avg.count+1} of {total}{suffix}. Keep the standard connected.')
-            self.bench.start_job(self.key, standard, received,
-                                 lambda error: finish(f'{standard} failed: {error}. Retry when ready.'))
+            self.bench.start_job(self.key, standard, received, failed)
 
         def received(values):
+            nonlocal retries
+            retries = 0
             if self.stopping:
                 finish('Stopped. Partial average discarded.'); return
             avg.add(values)
@@ -82,7 +96,7 @@ class Capture:
             if avg.count < total:
                 run(); return
             self.samples[standard] = avg.mean
-            self.stats[standard] = dict(sweeps=total, rms_counts=avg.rms_counts)
+            self.stats[standard] = dict(sweeps=total, rms_counts=avg.rms_counts, retries=retry_total)
             noise = f' | spread {avg.rms_counts:.2f} counts RMS' if total>1 else ''
             self.buttons[standard].configure(text=f'{standard}: {total} sweep(s){noise} (retake)')
             finish('Save and activate, or retake a standard.' if len(self.samples)==3 else 'Connect the next standard.')
