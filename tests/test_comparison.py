@@ -1,5 +1,6 @@
 import tkinter as tk
 import unittest
+from unittest.mock import patch
 from tempfile import TemporaryDirectory
 from pathlib import Path
 from tinybench import library
@@ -28,10 +29,13 @@ class ComparisonTests(unittest.TestCase):
         app.scan(); wait(); app.metric.set('Smith chart'); app.draw()
         self.assertTrue(any('2001 points' in t.get_text() for t in app.smith_ax.texts))
         app.remove()
+        alerts = self.enterContext(patch('tinybench.cal_dialog.messagebox.showinfo'))
         draft = app.calibrate()
         draft.repeats.set('1')
         for standard in ('Load','Open','Open','Short'):
             draft.capture(standard); wait()
+        self.assertEqual(alerts.call_count,4)
+        self.assertIn('Save and activate',alerts.call_args.args[1])
         draft.save()
         path, = app.folder.glob('*.json')
         self.assertIn('25.0C',path.name)

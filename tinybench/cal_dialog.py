@@ -99,7 +99,13 @@ class Capture:
             self.stats[standard] = dict(sweeps=total, rms_counts=avg.rms_counts, retries=retry_total)
             noise = f' | spread {avg.rms_counts:.2f} counts RMS' if total>1 else ''
             self.buttons[standard].configure(text=f'{standard}: {total} sweep(s){noise} (retake)')
-            finish('Save and activate, or retake a standard.' if len(self.samples)==3 else 'Connect the next standard.')
+            remaining = [name for name in STANDARDS if name not in self.samples]
+            next_step = ('Next: connect ' + ' or '.join(remaining) + '.' if remaining
+                         else 'All three standards are ready. Choose Save and activate.')
+            finish(next_step)
+            messagebox.showinfo('Calibration step complete',
+                                f'{standard} capture complete ({total} sweeps).\n{next_step}',
+                                parent=self.window)
         run()
 
     def save(self):

@@ -12,6 +12,7 @@ class CaptureRecoveryTests(unittest.TestCase):
         root = tk.Tk(); root.withdraw(); bench = Bench(root)
         self.addCleanup(bench.close)
         bench.port.set('Simulator'); bench.grid_mode.set('Max accuracy')
+        alerts = self.enterContext(patch('tinybench.cal_dialog.messagebox.showinfo'))
         draft = bench.calibrate(); draft.repeats.set('16')
         calls = 0
         def flaky(*args, **kwargs):
@@ -22,6 +23,8 @@ class CaptureRecoveryTests(unittest.TestCase):
         with patch('tinybench.__main__.acquire',side_effect=flaky):
             draft.capture('Open'); deadline = monotonic()+10
             while bench.busy and monotonic()<deadline: root.update()
+        alerts.assert_called_once()
+        self.assertIn('Open capture complete',alerts.call_args.args[1])
         self.assertEqual(calls,17)
         self.assertEqual(draft.stats['Open']['sweeps'],16)
         self.assertEqual(draft.stats['Open']['retries'],1)
