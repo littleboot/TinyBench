@@ -7,7 +7,7 @@ import tkinter as tk
 from concurrent.futures import ThreadPoolExecutor
 from tkinter import filedialog, messagebox, ttk
 
-from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg, NavigationToolbar2Tk
+from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
 from matplotlib.figure import Figure
 from serial.tools.list_ports import comports
 
@@ -23,6 +23,9 @@ class Bench:
         theme.apply(root)
         root.title('TinyBench  /  miniVNA tiny')
         root.geometry('1050x690')
+        root.attributes('-fullscreen', True)
+        root.bind('<Escape>', lambda _: root.attributes('-fullscreen', False))
+        root.bind('<F11>', lambda _: root.attributes('-fullscreen', not root.attributes('-fullscreen')))
         self.pool = ThreadPoolExecutor(max_workers=1)
         self.traces = {}
         self.calibrations = {}
@@ -79,7 +82,6 @@ class Bench:
         ttk.Label(footer, textvariable=self.status).pack(side='left')
         actions = ttk.Frame(root)
         actions.pack(side='bottom', fill='x')
-        NavigationToolbar2Tk(self.canvas, actions, pack_toolbar=False).pack(side='left')
         ttk.Button(actions, text='Export plotted CSV', command=self.export).pack(side='right')
         panel = ttk.Frame(root, padding=8)
         panel.pack(side='left', fill='y')
@@ -170,7 +172,10 @@ class Bench:
             key = self.settings()
             spec = key[1]
             note = f'{spec.points} points | nominal spacing {(spec.stop-spec.start)/(spec.points-1)/1000:g} kHz'
-            if self.grid_mode.get() == 'Max accuracy': note += ' | 64 calibration sweeps per standard (slower)'
+            if self.grid_mode.get() == 'Max accuracy':
+                for var,value in ((self.points,str(spec.points)),(self.step,f'{(spec.stop-spec.start)/(spec.points-1)/1000:.12g}')):
+                    if var.get() != value: var.set(value)
+                note += ' | 64 calibration sweeps per standard (slower)'
             text = 'OSL active on this grid' if key in self.calibrations else 'Uncalibrated grid'
         except (ValueError, OverflowError) as exc:
             note = str(exc)
