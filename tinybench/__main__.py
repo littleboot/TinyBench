@@ -282,6 +282,15 @@ class Bench:
                 self.smith_ax.plot(y,phase,'--' if ref else '-', label=label+(' [ref]' if ref else '')); count+=1; continue
             line, = self.mag.plot(x,y,'--' if ref else '-',label=label+(' [ref]' if ref else ''))
             self.phase.plot(x,phase,'--' if ref else '-',color=line.get_color(),label=line.get_label()); count+=1
+        if is_smith and not count:
+            if not active:
+                hint = 'Select a calibrated reflection measurement.'
+            else:
+                (port, spec), *_ = active
+                hint = (f'{port} | {spec.start/1e6:g}-{spec.stop/1e6:g} MHz | {spec.points} points\n'
+                        'Capture or load OSL on this exact reflection grid, then run a new sweep.')
+            self.smith_ax.text(.5,.5,hint,transform=self.smith_ax.transAxes,ha='center',va='center',
+                               bbox=dict(facecolor='#16212d',edgecolor='#506578',pad=8))
         if count: (self.smith_ax if is_smith else self.mag if visible[0] else self.phase).legend(fontsize='small')
         title = 'Run a sweep to start' if not active else f'{active[0][0]} / {active[0][1].mode} / ' + ('OSL corrected' if active[1] else 'Raw detector')
         self.mag.set_title(title,loc='left')
