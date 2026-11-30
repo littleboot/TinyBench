@@ -11,7 +11,7 @@ from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg, NavigationToolb
 from matplotlib.figure import Figure
 from serial.tools.list_ports import comports
 
-from . import cal_dialog, library, smith, theme
+from . import check_dialog, cal_dialog, library, smith, theme
 from .calibration import db, vswr
 from .device import Sweep, acquire, temperature_c
 from .thermal import ThermalHistory
@@ -102,6 +102,17 @@ class Bench:
         self.metric = tk.StringVar(value='Magnitude')
         metric = ttk.Combobox(panel,state='readonly',textvariable=self.metric,values=['Magnitude','VSWR','Difference to reference','Smith chart'])
         metric.pack(fill='x',pady=6); metric.bind('<<ComboboxSelected>>',lambda _: self.draw())
+        self.rules = []
+        self.check_band = 'Wi-Fi 2.4 GHz'
+        self.check_limits = (2400,2483.5,10,83.5,3)
+        self.show_mag = tk.BooleanVar(value=True); self.show_phase = tk.BooleanVar(value=True)
+        row = ttk.Frame(panel); row.pack()
+        for name,var in [('S11 / magnitude',self.show_mag),('Phase',self.show_phase)]:
+            ttk.Checkbutton(row,text=name,variable=var,command=self.draw).pack(side='left')
+        ttk.Button(panel,text='Automatic checks...',command=lambda: check_dialog.configure(self)).pack(fill='x')
+        self.check_result = tk.StringVar()
+        ttk.Label(footer,textvariable=self.check_result,wraplength=550).pack(side='right')
+        self.dual_layout = [ax.get_subplotspec() for ax in (self.mag,self.phase)]
         self.info = tk.StringVar()
         ttk.Label(panel,textvariable=self.info,wraplength=200).pack(anchor='w')
         self.canvas.get_tk_widget().pack(fill='both', expand=True)
@@ -250,7 +261,13 @@ class Bench:
         active = self.traces.get(self.selected())
         is_smith = metric == 'Smith chart'
         self.smith_ax.set_visible(is_smith)
-        for ax in (self.mag,self.phase): ax.set_visible(not is_smith)
+        visible = [self.show_mag.get(),self.show_phase.get()]
+        for i,ax in enumerate((self.mag,self.phase)):
+            ax.set_visible(visible[i] and not is_smith)
+            ax.set_subplotspec(self.dual_layout[i] if all(visible) else self.smith_ax.get_subplotspec())
+        self.mag.tick_params(labelbottom=not visible[1])
+        self.mag.set_xlabel('Frequency (MHz)' if not visible[1] else '')
+        self.check_result.set('\n'.join(f'{r.mode}: {r.evaluate(active,self.traces.get(self.reference))}' for r in self.rules))
         if is_smith: smith.grid(self.smith_ax)
         self.ylabel = {'Smith chart':'S11_real','VSWR':'VSWR (50 ohm)','Difference to reference':'Magnitude difference (dB)','Magnitude':'S11 (dB)' if active and active[1] else 'Magnitude (dB re 1 count)'}[metric]
         self.mag.set_ylabel(self.ylabel); self.phase.set_xlabel('Frequency (MHz)')
@@ -261,8 +278,8 @@ class Bench:
             if is_smith:
                 self.smith_ax.plot(y,phase,'--' if ref else '-', label=label+(' [ref]' if ref else '')); count+=1; continue
             line, = self.mag.plot(x,y,'--' if ref else '-',label=label+(' [ref]' if ref else ''))
-            self.phase.plot(x,phase,'--' if ref else '-',color=line.get_color()); count+=1
-        if count: (self.smith_ax if is_smith else self.mag).legend(fontsize='small')
+            self.phase.plot(x,phase,'--' if ref else '-',color=line.get_color(),label=line.get_label()); count+=1
+        if count: (self.smith_ax if is_smith else self.mag if visible[0] else self.phase).legend(fontsize='small')
         title = 'Run a sweep to start' if not active else f'{active[0][0]} / {active[0][1].mode} / ' + ('OSL corrected' if active[1] else 'Raw detector')
         self.mag.set_title(title,loc='left')
         note = f'{count}/{len(self.traces)} plotted (same source, grid and calibration).\nReference: {self.reference or "none"}'
