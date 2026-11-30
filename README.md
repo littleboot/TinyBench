@@ -47,3 +47,7 @@ Choose **Points** to enter a count, **Step size** to enter the desired spacing i
 ### Device temperature
 
 TinyBench polls the selected source about every five seconds, sharing the serial worker with acquisitions. The main window and calibration dialog show instrument temperature, signed change over 60 seconds, and peak-to-peak range. **Stable** means the observed range was at most 0.3 °C over a full minute. This is a practical indicator, not an RF accuracy specification. Switching sources, failed reads, or gaps longer than 15 seconds require a fresh minute of history.
+
+### Plot visibility and automatic checks
+
+Use the magnitude and phase checkboxes independently. Under **Automatic checks...**, choose a preset or edit the check band and limits. Settings apply to this session and do not change the sweep. Reflection checks use calibrated S11: a minimum return loss of 10 dB means S11 must stay at or below -10 dB. Bandwidth is the longest continuous interval meeting that threshold, estimated by interpolating magnitude between sweep samples. Transmission insertion loss uses a separate, matching through sweep set as the reference; it does not measure antenna radiation efficiency. Results update for the selected measurement. A partial sweep or unsupported 5 GHz band cannot pass.
