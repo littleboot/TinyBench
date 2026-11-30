@@ -1,6 +1,8 @@
 import tkinter as tk
 import unittest
-from unittest.mock import patch
+from tempfile import TemporaryDirectory
+from pathlib import Path
+from tinybench import library
 from time import monotonic
 from tinybench.__main__ import Bench
 
@@ -17,8 +19,16 @@ class ComparisonTests(unittest.TestCase):
                 root.update()
             self.assertFalse(app.busy)
         app.port.set('Simulator')
-        with patch('tinybench.__main__.messagebox.askokcancel',return_value=True):
-            app.calibrate(); wait()
+        folder = TemporaryDirectory(); self.addCleanup(folder.cleanup)
+        app.folder = Path(folder.name)
+        draft = app.calibrate()
+        for standard in ('Load','Open','Open','Short'):
+            draft.capture(standard); wait()
+        draft.save()
+        path, = app.folder.glob('*.json')
+        self.assertIn('25.0C',path.name)
+        key, cal = library.load(path)
+        self.assertEqual(cal,app.calibrations[key])
         self.assertIn(app.settings(),app.calibrations)
         app.scan(); wait(); app.set_reference(); app.scan(); wait()
         app.metric.set('Difference to reference')
@@ -26,5 +36,8 @@ class ComparisonTests(unittest.TestCase):
         self.assertEqual(len(rows),2)
         self.assertAlmostEqual(max(map(abs,rows[0][2])),0)
         self.assertGreater(max(map(abs,rows[1][2])),1)
+        app.metric.set('Smith chart'); app.draw(); app.canvas.draw()
+        self.assertTrue(app.smith_ax.get_visible()); self.assertFalse(app.mag.get_visible())
+        self.assertEqual(len(app.smith_ax.get_legend().texts),2)
         app.metric.set('VSWR'); self.assertGreaterEqual(min(next(app.series())[2]),1)
         app.high.set('2500'); app.scan(); wait(); self.assertEqual(list(app.series()),[])
