@@ -38,13 +38,18 @@ def decode(payload: bytes, points: int) -> list[complex]:
     return [complex(a-c,b-d)/2 for a,b,c,d in zip(*[iter(words)]*4)]
 
 
-def acquire(port: str, sweep: Sweep) -> tuple[str, list[complex]]:
+def acquire(port: str, sweep: Sweep, *, standard=None, variant=0) -> tuple[str, list[complex]]:
     if port == 'Simulator':
         data = []
         for f in sweep.frequencies():
             x = 2*pi*f/100_000_000
             response = complex(cos(x),sin(x))
-            data.append(80000*(1 + (0.87 if sweep.mode=='Reflection' else 0.4)*response))
+            if sweep.mode == 'Reflection':
+                delta = (f-(2.44e9+(variant%5)*5e6))/40e6
+                gamma = {'Open': 1, 'Short': -1, 'Load': 0}.get(standard, (0.09+0.8j*delta)/(1+1j*delta))
+                data.append(1500j + 80000*response*gamma/(1-0.1j*gamma))
+            else:
+                data.append(80000*(1+0.4*response))
         return 'Simulator', data
     with serial.Serial(port, 921600, timeout=1.5, write_timeout=2) as device:
         device.reset_input_buffer()
@@ -55,3 +60,4 @@ def acquire(port: str, sweep: Sweep) -> tuple[str, list[complex]]:
         device.write(sweep.command())
         device.timeout = 4 + sweep.points*0.02
         return identity, decode(device.read(12*sweep.points), sweep.points)
+
