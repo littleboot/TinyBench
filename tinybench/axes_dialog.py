@@ -23,11 +23,13 @@ def configure(bench):
     for i, label in enumerate(('Axis','Minimum','Maximum')):
         ttk.Label(box,text=label).grid(row=1,column=i)
     entries = {}
-    for row,key in enumerate(('Frequency (MHz)',bench.ylabel,bench.phase.get_ylabel()),2):
+    current = {'Frequency (MHz)': bench.mag.get_xlim(), bench.ylabel: bench.mag.get_ylim(),
+               bench.phase.get_ylabel(): bench.phase.get_ylim()}
+    for row,key in enumerate(current,2):
         ttk.Label(box,text=key).grid(row=row,column=0,sticky='w')
         entries[key] = []
-        for col,val in enumerate(bench.axis_limits.get(key,('','')),1):
-            v = tk.StringVar(value=val); entries[key].append(v)
+        for col,val in enumerate(current[key],1):
+            v = tk.StringVar(value=format(val,'.12g')); entries[key].append(v)
             ttk.Entry(box,textvariable=v,width=12).grid(row=row,column=col,padx=3,pady=2)
     def apply(auto=False):
         try:
