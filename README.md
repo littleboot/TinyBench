@@ -1,6 +1,6 @@
 # TinyBench
 
-A Python desktop sweep viewer for the miniVNA tiny. Double-click `TinyBench.cmd` in this prepared workspace. Close vna/J first so COM32 is free. No instrument command is sent until you click **Run sweep**. The serial port is released after each sweep.
+A Python desktop sweep viewer for the miniVNA tiny. Double-click `TinyBench.cmd` in this prepared workspace. Close vna/J first so COM32 is free. Temperature monitoring starts automatically. Frequency sweeps run only on request; the port is released between operations.
 
 ## Fresh installation (Windows PowerShell)
 
@@ -43,3 +43,7 @@ Calibration defaults to 16 complete sweeps per standard; choose 1, 4, 8, 16, 32 
 ### Choosing a sweep grid
 
 Choose **Points** to enter a count, **Step size** to enter the desired spacing in kHz, or **Max accuracy** for the densest supported grid (up to 2001 points, minimum 10 Hz spacing) and a default of 64 calibration sweeps per standard. Step size must divide the span exactly, be a multiple of 0.01 kHz, and fit in 2001 points. The grid summary shows the resulting point count and nominal spacing. For example, 2000-3000 MHz at 500 kHz yields 2001 points. Changing grids requires a matching calibration. The maximum preset prioritizes resolution and calibration repeatability over speed; it does not guarantee absolute accuracy or average the DUT measurement itself.
+
+### Device temperature
+
+TinyBench polls the selected source about every five seconds, sharing the serial worker with acquisitions. The main window and calibration dialog show instrument temperature, signed change over 60 seconds, and peak-to-peak range. **Stable** means the observed range was at most 0.3 °C over a full minute. This is a practical indicator, not an RF accuracy specification. Switching sources, failed reads, or gaps longer than 15 seconds require a fresh minute of history.
