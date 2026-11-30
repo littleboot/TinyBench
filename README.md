@@ -51,3 +51,5 @@ TinyBench polls the selected source about every five seconds, sharing the serial
 ### Plot visibility and automatic checks
 
 Use the magnitude and phase checkboxes independently. Under **Automatic checks...**, choose a preset or edit the check band and limits. Settings apply to this session and do not change the sweep. Reflection checks use calibrated S11: a minimum return loss of 10 dB means S11 must stay at or below -10 dB. Bandwidth is the longest continuous interval meeting that threshold, estimated by interpolating magnitude between sweep samples. Transmission insertion loss uses a separate, matching through sweep set as the reference; it does not measure antenna radiation efficiency. Results update for the selected measurement. A partial sweep or unsupported 5 GHz band cannot pass.
+
+Use **Axis scaling...** for fixed frequency, magnitude and phase limits. Leave both fields blank for Auto. Display limits do not change acquired data or acceptance checks. For calibrated passive antennas, S11 is typically negative in dB; return loss has the opposite sign. Raw detector dB are not S11.
