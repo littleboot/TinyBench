@@ -2,6 +2,7 @@
 import cmath
 import csv
 import math
+from time import monotonic
 import tkinter as tk
 from concurrent.futures import ThreadPoolExecutor
 from tkinter import filedialog, messagebox, ttk
@@ -12,7 +13,8 @@ from serial.tools.list_ports import comports
 
 from . import cal_dialog, library, smith, theme
 from .calibration import db, vswr
-from .device import Sweep, acquire
+from .device import Sweep, acquire, temperature_c
+from .thermal import ThermalHistory
 
 
 class Bench:
@@ -55,6 +57,14 @@ class Bench:
         self.grid_mode = field('Grid', 'Points', ['Points','Step size','Max accuracy'])
         self.points = field('Points', '201')
         self.step = field('Step / kHz', '5000')
+        self.thermal_text = tk.StringVar(value='Reading temperature...')
+        ttk.Label(root,textvariable=self.thermal_text,padding=(16,2)).pack(fill='x')
+        self.thermal_history = ThermalHistory()
+        self.thermal_generation = 0
+        self.thermal_future = None
+        self.thermal_due = 0
+        self.port.trace_add('write', self.reset_thermal)
+        self.thermal_timer = root.after(100,self.poll_thermal)
         self.grid_note = tk.StringVar()
         ttk.Label(root,textvariable=self.grid_note,padding=(16,2)).pack(fill='x')
         self.run = ttk.Button(bar, text='Run sweep', command=self.scan)
@@ -96,6 +106,37 @@ class Bench:
         ttk.Label(panel,textvariable=self.info,wraplength=200).pack(anchor='w')
         self.canvas.get_tk_widget().pack(fill='both', expand=True)
         self.draw()
+
+    def reset_thermal(self, *_):
+        self.thermal_generation += 1
+        self.thermal_history.samples.clear()
+        self.thermal_due = 0
+        self.thermal_text.set('Reading temperature...')
+
+    def poll_thermal(self):
+        now = monotonic()
+        source = self.port.get()
+        if self.thermal_future is not None and self.thermal_future.done():
+            job, self.thermal_future = self.thermal_future, None
+            if self.thermal_job_generation == self.thermal_generation:
+                try:
+                    stamp, value = job.result()
+                    text = self.thermal_history.record(stamp,value)
+                except OSError:
+                    self.thermal_history.samples.clear()
+                    text = 'Temperature unavailable; retrying'
+                self.thermal_text.set(f'{source}: {text}')
+                self.thermal_due = now + 5
+        if self.thermal_future is None and now >= self.thermal_due:
+            def read():
+                value = temperature_c(source)
+                return monotonic(), value
+            self.thermal_job_generation = self.thermal_generation
+            self.thermal_future = self.pool.submit(read)
+        samples = self.thermal_history.samples
+        if samples and now-samples[-1][0] > 15:
+            self.thermal_text.set(f'{source}: last {samples[-1][1]:.1f} °C | Stale; awaiting reading')
+        self.thermal_timer = self.root.after(250,self.poll_thermal)
 
     def settings(self):
         start, stop = (round(float(field.get())*1e6) for field in (self.low,self.high))
@@ -249,7 +290,8 @@ class Bench:
         if self.busy:
             self.status.set('Waiting for current acquisition to release the port before closing.')
             self.root.after(200,self.close); return
-        self.pool.shutdown(wait=False)
+        self.root.after_cancel(self.thermal_timer)
+        self.pool.shutdown(wait=False, cancel_futures=True)
         self.root.destroy()
 
 

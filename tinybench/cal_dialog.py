@@ -26,6 +26,7 @@ class Capture:
         ttk.Label(body,text='Connect a standard at the antenna plane, then click its button.\nCapture in any order. Click again to replace that reading.').pack(pady=8)
         self.repeats = tk.StringVar(value='64' if bench.grid_mode.get()=='Max accuracy' else '16')
         ttk.Label(body,text='Sweeps to average per standard').pack()
+        ttk.Label(body,textvariable=bench.thermal_text).pack(pady=3)
         self.selector = ttk.Combobox(body,textvariable=self.repeats,state='readonly',values=(1,4,8,16,32,64),width=8)
         self.selector.pack()
         self.feedback = tk.StringVar(value='0/3 standards ready. Connect any standard to begin.')
@@ -92,7 +93,7 @@ class Capture:
         try:
             cal = Calibration.solve(*(self.samples[s] for s in STANDARDS))
             origin = 'simulator' if self.key[0]=='Simulator' else 'device'
-            try: temp = temperature_c(self.key[0])
+            try: temp = self.bench.pool.submit(temperature_c,self.key[0]).result()
             except OSError:
                 origin = 'manual'
                 temp = simpledialog.askfloat('Temperature unavailable','Enter calibration temperature (C), or cancel to retry:',parent=self.window)
