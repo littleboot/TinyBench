@@ -24,7 +24,7 @@ class Capture:
         source, spec = key
         ttk.Label(body,text=f'{source}  |  {spec.start/1e6:g}-{spec.stop/1e6:g} MHz  |  {spec.points} points').pack()
         ttk.Label(body,text='Connect a standard at the antenna plane, then click its button.\nCapture in any order. Click again to replace that reading.').pack(pady=8)
-        self.repeats = tk.StringVar(value='16')
+        self.repeats = tk.StringVar(value='64' if bench.grid_mode.get()=='Max accuracy' else '16')
         ttk.Label(body,text='Sweeps to average per standard').pack()
         self.selector = ttk.Combobox(body,textvariable=self.repeats,state='readonly',values=(1,4,8,16,32,64),width=8)
         self.selector.pack()

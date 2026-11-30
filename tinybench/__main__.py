@@ -35,6 +35,7 @@ class Bench:
         tk.Label(head, text='miniVNA tiny   /   Sweep workstation', fg='#a6ddd8', bg='#14283b', padx=18).pack(side='left')
         bar = ttk.Frame(root, padding=12)
         bar.pack(fill='x')
+        self.fields = {}
         def field(label, value, options=None):
             col = ttk.Frame(bar, padding=4)
             col.pack(side='left')
@@ -45,12 +46,17 @@ class Bench:
             else:
                 widget = ttk.Combobox(col, textvariable=var, width=14, values=options, state='readonly')
             widget.pack()
+            self.fields[label] = widget
             return var
         self.port = field('Source', 'COM32', sorted({'COM32', *(p.device for p in comports())})+['Simulator'])
         self.mode = field('Measurement', 'Reflection', ['Reflection', 'Transmission'])
         self.low = field('Start / MHz', '2000')
         self.high = field('Stop / MHz', '3000')
+        self.grid_mode = field('Grid', 'Points', ['Points','Step size','Max accuracy'])
         self.points = field('Points', '201')
+        self.step = field('Step / kHz', '5000')
+        self.grid_note = tk.StringVar()
+        ttk.Label(root,textvariable=self.grid_note,padding=(16,2)).pack(fill='x')
         self.run = ttk.Button(bar, text='Run sweep', command=self.scan)
         self.run.pack(side='left', padx=10)
         self.fig = Figure(layout='constrained')
@@ -72,7 +78,7 @@ class Bench:
         ttk.Button(panel,text='Stored calibrations...',command=lambda: cal_dialog.browse(self)).pack(fill='x')
         self.cal_state = tk.StringVar()
         ttk.Label(panel, textvariable=self.cal_state).pack(anchor='w')
-        for var in (self.port,self.mode,self.low,self.high,self.points):
+        for var in (self.port,self.mode,self.low,self.high,self.points,self.grid_mode,self.step):
             var.trace_add('write', lambda *_: self.update_cal_state())
         self.update_cal_state()
         ttk.Label(panel,text='Next measurement name').pack(anchor='w',pady=(14,0))
@@ -92,14 +98,31 @@ class Bench:
         self.draw()
 
     def settings(self):
-        return self.port.get(), Sweep(round(float(self.low.get())*1e6), round(float(self.high.get())*1e6), int(self.points.get()), self.mode.get())
+        start, stop = (round(float(field.get())*1e6) for field in (self.low,self.high))
+        mode = self.mode.get()
+        if self.grid_mode.get() == 'Max accuracy':
+            spec = Sweep.densest(start, stop, mode)
+        elif self.grid_mode.get() == 'Step size':
+            hz = float(self.step.get())*1000
+            if not hz.is_integer(): raise ValueError('Enter a step in kHz with 10 Hz resolution.')
+            spec = Sweep.from_step(start, stop, int(hz), mode)
+        else:
+            spec = Sweep(start, stop, int(self.points.get()), mode)
+        return self.port.get(), spec
 
     def update_cal_state(self):
         try:
             key = self.settings()
+            spec = key[1]
+            note = f'{spec.points} points | nominal spacing {(spec.stop-spec.start)/(spec.points-1)/1000:g} kHz'
+            if self.grid_mode.get() == 'Max accuracy': note += ' | 64 calibration sweeps per standard (slower)'
             text = 'OSL active on this grid' if key in self.calibrations else 'Uncalibrated grid'
-        except (ValueError, OverflowError):
+        except (ValueError, OverflowError) as exc:
+            note = str(exc)
             text = 'Invalid grid'
+        for label, choice in [('Points','Points'),('Step / kHz','Step size')]:
+            self.fields[label].configure(state='normal' if self.grid_mode.get()==choice else 'disabled')
+        self.grid_note.set(note)
         self.cal_state.set(text)
 
     def start_job(self, key, standard, done, failed=None):

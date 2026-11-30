@@ -22,6 +22,19 @@ class Sweep:
         if self.start % 10 or self.stop % 10 or self.stop-self.start < 10*(self.points-1):
             raise ValueError('Use 10 Hz endpoint resolution and at least 10 Hz per step.')
 
+    @classmethod
+    def from_step(cls, start, stop, step_hz, mode):
+        if step_hz < 10 or step_hz % 10:
+            raise ValueError('Step must be a positive multiple of 10 Hz.')
+        intervals, remainder = divmod(stop-start, step_hz)
+        if remainder:
+            raise ValueError('Step must divide the span exactly. Adjust step or endpoints.')
+        return cls(start, stop, intervals+1, mode)
+
+    @classmethod
+    def densest(cls, start, stop, mode):
+        return cls(start, stop, min(2001, (stop-start)//10+1), mode)
+
     def frequencies(self):
         step = (self.stop-self.start)//(self.points-1)
         return [self.start+i*step for i in range(self.points)]
