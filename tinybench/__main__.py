@@ -11,7 +11,7 @@ from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg, NavigationToolb
 from matplotlib.figure import Figure
 from serial.tools.list_ports import comports
 
-from . import check_dialog, cal_dialog, library, smith, theme
+from . import axes_dialog, check_dialog, cal_dialog, library, smith, theme
 from .calibration import db, vswr
 from .device import Sweep, acquire, temperature_c
 from .thermal import ThermalHistory
@@ -102,6 +102,9 @@ class Bench:
         self.metric = tk.StringVar(value='Magnitude')
         metric = ttk.Combobox(panel,state='readonly',textvariable=self.metric,values=['Magnitude','VSWR','Difference to reference','Smith chart'])
         metric.pack(fill='x',pady=6); metric.bind('<<ComboboxSelected>>',lambda _: self.draw())
+        self.axis_limits = {}
+        self.axes_button = ttk.Button(actions,text='Axis scaling...',command=lambda: axes_dialog.configure(self))
+        self.axes_button.pack(side='right')
         self.rules = []
         self.check_band = 'Wi-Fi 2.4 GHz'
         self.check_limits = (2400,2483.5,10,83.5,3)
@@ -269,7 +272,7 @@ class Bench:
         self.mag.set_xlabel('Frequency (MHz)' if not visible[1] else '')
         self.check_result.set('\n'.join(f'{r.mode}: {r.evaluate(active,self.traces.get(self.reference))}' for r in self.rules))
         if is_smith: smith.grid(self.smith_ax)
-        self.ylabel = {'Smith chart':'S11_real','VSWR':'VSWR (50 ohm)','Difference to reference':'Magnitude difference (dB)','Magnitude':'S11 (dB)' if active and active[1] else 'Magnitude (dB re 1 count)'}[metric]
+        self.ylabel = {'Smith chart':'S11_real','VSWR':'VSWR (50 ohm)','Difference to reference':'Magnitude difference (dB)','Magnitude':'S11 (dB)' if active and active[1] else 'Raw detector (dB re 1 count)'}[metric]
         self.mag.set_ylabel(self.ylabel); self.phase.set_xlabel('Frequency (MHz)')
         self.phase.set_ylabel('Relative phase (deg)' if metric=='Difference to reference' else 'Phase (deg)')
         count = 0
@@ -288,6 +291,13 @@ class Bench:
             valid = [(abs(z),f) for f,z in zip(active[0][1].frequencies(),active[3]) if math.isfinite(abs(z))]
             if valid:
                 r,f = min(valid); note += f'\nSelected: best S11 {db(r):.1f} dB at {f/1e6:.2f} MHz.'
+        self.axes_button.configure(state='disabled' if is_smith else 'normal')
+        if not is_smith:
+            if 'Frequency (MHz)' in self.axis_limits: self.mag.set_xlim(self.axis_limits['Frequency (MHz)'])
+            for ax in (self.mag,self.phase):
+                if ax.get_ylabel() in self.axis_limits: ax.set_ylim(self.axis_limits[ax.get_ylabel()])
+        if active and metric=='Magnitude' and not active[1] and active[0][1].mode=='Reflection':
+            note += '\nRaw counts, not S11. Activate OSL and run a new sweep.'
         self.info.set(note); self.canvas.draw_idle()
 
     def export(self):
