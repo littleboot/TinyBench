@@ -1,5 +1,7 @@
 """Modal calibration controls. Each draft is isolated from active measurements."""
 import tkinter as tk
+from time import monotonic
+from .averaging import SweepAverage
 from tkinter import ttk, messagebox, simpledialog
 
 from . import library
@@ -13,6 +15,8 @@ class Capture:
     def __init__(self, bench, key):
         self.bench, self.key = bench, key
         self.samples = {}
+        self.stats = {}
+        self.stopping = False
         self.window = tk.Toplevel(bench.root)
         self.window.title('Capture calibration standards')
         self.window.transient(bench.root); self.window.grab_set()
@@ -20,21 +24,68 @@ class Capture:
         source, spec = key
         ttk.Label(body,text=f'{source}  |  {spec.start/1e6:g}-{spec.stop/1e6:g} MHz  |  {spec.points} points').pack()
         ttk.Label(body,text='Connect a standard at the antenna plane, then click its button.\nCapture in any order. Click again to replace that reading.').pack(pady=8)
+        self.repeats = tk.StringVar(value='16')
+        ttk.Label(body,text='Sweeps to average per standard').pack()
+        self.selector = ttk.Combobox(body,textvariable=self.repeats,state='readonly',values=(1,4,8,16,32,64),width=8)
+        self.selector.pack()
+        self.feedback = tk.StringVar(value='0/3 standards ready. Connect any standard to begin.')
+        ttk.Label(body,textvariable=self.feedback,wraplength=420).pack(pady=5)
+        self.progress = ttk.Progressbar(body,mode='determinate',length=340); self.progress.pack(fill='x')
         self.buttons = {s: ttk.Button(body, text=f'Capture {s}', command=lambda s=s: self.capture(s)) for s in STANDARDS}
         for btn in self.buttons.values(): btn.pack(fill='x', pady=2)
         self.apply = ttk.Button(body,text='Save and activate',command=self.save,state='disabled'); self.apply.pack(pady=8)
+        self.stop = ttk.Button(body,text='Stop after current sweep',command=self.request_stop,state='disabled')
+        self.stop.pack()
         self.window.protocol('WM_DELETE_WINDOW', self.cancel)
 
     def cancel(self):
-        if not self.bench.busy: self.window.destroy()
+        if self.bench.busy: self.request_stop()
+        else: self.window.destroy()
+
+    def request_stop(self):
+        self.stopping = True
+        self.feedback.set('Stopping after this sweep. Previous captures will be kept.')
+        self.stop.configure(state='disabled')
 
     def capture(self, standard):
         if self.bench.busy: return
-        def received(values):
-            self.samples[standard] = values
-            self.buttons[standard].configure(text=f'{standard}: captured (click to retake)')
+        total = int(self.repeats.get())
+        avg = SweepAverage(self.key[1].points)
+        started = monotonic()
+        self.stopping = False
+        self.selector.configure(state='disabled')
+        self.stop.configure(state='normal')
+        self.apply.configure(state='disabled')
+        for btn in self.buttons.values(): btn.configure(state='disabled')
+        self.progress.configure(maximum=total,value=0)
+
+        def finish(message):
+            self.feedback.set(f'{len(self.samples)}/3 standards ready. {message}')
+            for btn in self.buttons.values(): btn.configure(state='normal')
+            self.selector.configure(state='readonly')
+            self.stop.configure(state='disabled')
             if len(self.samples)==3: self.apply.configure(state='normal')
-        self.bench.start_job(self.key, standard, received)
+
+        def run():
+            eta = (monotonic()-started)*(total-avg.count)/avg.count if avg.count else None
+            suffix = f' | about {eta:.0f} s left' if eta is not None else ''
+            self.feedback.set(f'{standard}: sweep {avg.count+1} of {total}{suffix}. Keep the standard connected.')
+            self.bench.start_job(self.key, standard, received,
+                                 lambda error: finish(f'{standard} failed: {error}. Retry when ready.'))
+
+        def received(values):
+            if self.stopping:
+                finish('Stopped. Partial average discarded.'); return
+            avg.add(values)
+            self.progress.configure(value=avg.count)
+            if avg.count < total:
+                run(); return
+            self.samples[standard] = avg.mean
+            self.stats[standard] = dict(sweeps=total, rms_counts=avg.rms_counts)
+            noise = f' | spread {avg.rms_counts:.2f} counts RMS' if total>1 else ''
+            self.buttons[standard].configure(text=f'{standard}: {total} sweep(s){noise} (retake)')
+            finish('Save and activate, or retake a standard.' if len(self.samples)==3 else 'Connect the next standard.')
+        run()
 
     def save(self):
         if self.bench.busy or len(self.samples)!=3: return
@@ -46,7 +97,7 @@ class Capture:
                 origin = 'manual'
                 temp = simpledialog.askfloat('Temperature unavailable','Enter calibration temperature (C), or cancel to retry:',parent=self.window)
                 if temp is None: return
-            path = library.save(self.bench.folder,self.key,cal,temp,origin)
+            path = library.save(self.bench.folder,self.key,cal,temp,origin, capture_stats=self.stats)
         except (ValueError,OSError) as exc:
             messagebox.showerror('Cannot save calibration',str(exc),parent=self.window); return
         self.bench.calibrations[self.key] = cal

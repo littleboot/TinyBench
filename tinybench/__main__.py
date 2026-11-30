@@ -102,7 +102,7 @@ class Bench:
             text = 'Invalid grid'
         self.cal_state.set(text)
 
-    def start_job(self, key, standard, done):
+    def start_job(self, key, standard, done, failed=None):
         self.busy = True
         for w in (self.run,self.cal_button): w.configure(state='disabled')
         self.status.set(f'Acquiring {standard or "measurement"} on {key[0]} ...')
@@ -118,6 +118,7 @@ class Bench:
                 done(values)
             except (OSError,ValueError) as exc:
                 self.status.set(f'Acquisition failed: {exc}')
+                if failed is not None: failed(str(exc))
         finish()
 
     def calibrate(self):

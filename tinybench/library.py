@@ -15,7 +15,7 @@ def library_path():
     return Path(os.environ.get('LOCALAPPDATA') or Path.home()) / 'TinyBench' / 'calibrations'
 
 
-def save(folder, key, cal, temperature, origin):
+def save(folder, key, cal, temperature, origin, *, capture_stats=None):
     if not isfinite(temperature):
         raise ValueError('A finite temperature in Celsius is required.')
     stamp = datetime.now().astimezone()
@@ -23,6 +23,8 @@ def save(folder, key, cal, temperature, origin):
     data = dict(version=1, created=stamp.isoformat(), source=key[0], sweep=asdict(key[1]),
                 temperature_c=temperature, temperature_source=origin, id=cal.id,
                 terms=[[[z.real,z.imag] for z in row] for row in cal.terms])
+    if capture_stats is not None:
+        data['capture_stats'] = capture_stats
     folder.mkdir(parents=True, exist_ok=True)
     target = folder / name
     temp = target.with_suffix('.tmp')
