@@ -61,3 +61,19 @@ def acquire(port: str, sweep: Sweep, *, standard=None, variant=0) -> tuple[str, 
         device.timeout = 4 + sweep.points*0.02
         return identity, decode(device.read(12*sweep.points), sweep.points)
 
+
+
+def temperature_c(port):
+    """Instrument temperature, in tenths of a degree on the wire."""
+    if port == 'Simulator':
+        return 25.0
+    with serial.Serial(port, 921600, timeout=1.5, write_timeout=2) as device:
+        device.reset_input_buffer()
+        device.write(b'9\r')
+        if b'tiny' not in device.read_until(b'\n',128).lower():
+            raise IOError('Tiny did not identify itself.')
+        device.write(b'10\r')
+        raw = device.read(2)
+        if len(raw) != 2:
+            raise IOError('Temperature reading timed out.')
+        return int.from_bytes(raw,'little')/10
