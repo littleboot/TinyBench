@@ -14,9 +14,15 @@ python -m venv .venv
 
 ## Measuring
 
-Choose COM32 (or Simulator), measurement mode, endpoints in MHz, and point count. Use the plot toolbar to zoom, pan, reset the view, or save a figure. Raw magnitude is dB relative to one detector count, **not** calibrated return loss or insertion loss. Raw phase is the angle of the differential detector I/Q vector.
+### Comparing 2.4 GHz antennas
 
-For a relative transmission measurement, sweep a through connection and click **Use as reference**. Insert the DUT and run another sweep with identical settings. Both magnitude and phase now show the complex ratio to the through trace. A reference is only used on its original source, mode and grid, stays in memory, and can be cleared at any time. A zero denominator produces gaps. Export CSV includes frequency in Hz, original I/Q and the plotted values. There is no open/short/load calibration, calibrated impedance, or SWR calculation.
+1. Select COM32, Reflection, and the desired sweep grid. Defaults cover 2400-2483.5 MHz. The Tiny is limited to 3 GHz: it cannot test 5 or 6 GHz Wi-Fi.
+2. Click **Calibrate: Open / Short / Load**. Connect each standard, in order, at the end of the actual test cable/adapters before acknowledging its prompt. Use a suitable RF calibration kit with a 50-ohm load. The model assumes ideal standards; it does not compensate kit-specific delay or parasitics. Do not use a loose wire as a GHz short.
+3. Connect the first disconnected, unpowered antenna at that same plane. Enter a recognizable name and run a sweep. Repeat for the other antennas without changing the cable, settings, mounting, or nearby objects. Recalibrate if the setup changes. As a sanity check, measure an independent known termination before comparing unknowns.
+4. The list retains each sweep. Select any row to plot all measurements with the same source, mode, frequency grid and calibration. Set a row as reference to mark it with a dashed line. **Difference to reference** shows the complex ratio in dB and phase; negative dB means less reflected amplitude than the reference for calibrated reflection. **Magnitude** and **VSWR** remain absolute views. Values above unity reflection are not clipped into plausible passive VSWR readings.
+5. Compare match across your operating channels, not just at the deepest dip. Lower S11 (more negative dB) and VSWR closer to 1 indicate less reflection. They do not measure antenna gain, radiation efficiency, coverage or throughput. Export plotted CSV before closing; captures and calibration are session-only. The simulator supports the complete workflow without hardware.
+
+Transmission mode still supports raw overlays and through-reference ratios; OSL applies to reflection only. Without calibration the magnitude is in dB relative to one detector count, not S11. An undefined ratio gives a gap and a true zero magnitude corresponds to minus infinity dB.
 
 If acquisition fails, check the USB connection, close other serial apps and retry; restart TinyBench to refresh the list of ports. Failed sweeps leave the last successful trace intact.
 
