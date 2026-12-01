@@ -1,8 +1,10 @@
-# TinyBench
+﻿# TinyBench
 
 TinyBench is a desktop replacement for [vna/J](https://github.com/dl2sba/vnaJ) for measuring antennas and other RF devices with the miniVNA tiny vector network analyzer. Capture reflection and transmission sweeps, compare antenna measurements, or try the same workflow without hardware using the built-in simulator.
 
 ![TinyBench comparing two Wi-Fi antenna reflection sweeps with a frequency marker](docs/screenshots/reflection_magnitude_wifi_ant_2sweeps_marker_example.jpg)
+
+![Smith chart comparing two Wi-Fi antenna sweeps with a frequency marker](docs/screenshots/reflection_smith_chart_wifi_ant_2sweeps_marker_example.jpg)
 
 ## Quick start (Windows)
 
