@@ -71,7 +71,7 @@ class Bench:
         self.mode = field('Measurement', 'Reflection', ['Reflection', 'Transmission'])
         self.low = field('Start / MHz', '2000')
         self.high = field('Stop / MHz', '3000')
-        self.grid_mode = field('Grid', 'Points', ['Points','Step size','Max accuracy'])
+        self.grid_mode = field('Grid', 'Max accuracy', ['Points','Step size','Max accuracy'])
         self.points = field('Points', '201')
         self.step = field('Step / kHz', '5000')
         self.thermal_text = tk.StringVar(value='Reading temperature...')

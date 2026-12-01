@@ -24,7 +24,7 @@ class ComparisonTests(unittest.TestCase):
         app.port.set('Simulator')
         folder = TemporaryDirectory(); self.addCleanup(folder.cleanup)
         app.folder = Path(folder.name)
-        app.grid_mode.set('Max accuracy')
+        self.assertEqual(app.grid_mode.get(), 'Max accuracy')
         self.assertEqual((app.points.get(),app.step.get()),('2001','500'))
         app.scan(); wait(); app.metric.set('Smith chart'); app.draw()
         self.assertTrue(any('2001 points' in t.get_text() for t in app.smith_ax.texts))
