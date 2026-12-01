@@ -25,6 +25,9 @@ def apply(root):
                     troughcolor=FIELD, bordercolor=GRID, lightcolor=BUTTON,
                     darkcolor=BUTTON, arrowcolor=TEXT, insertcolor=TEXT,
                     selectbackground=SELECT, selectforeground=TEXT)
+    style.configure('Treeview', background=FIELD, fieldbackground=FIELD, foreground=TEXT)
+    style.map('Treeview', background=[('selected', '#79c9ff'), ('!selected', FIELD)],
+              foreground=[('selected', FIELD), ('!selected', TEXT)])
     style.configure('TButton', background=BUTTON)
     style.map('TButton', background=[('pressed', SELECT), ('active', '#36516a')],
               foreground=[('disabled', '#95a3af')])

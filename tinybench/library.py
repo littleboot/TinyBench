@@ -36,15 +36,29 @@ def save(folder, key, cal, temperature, origin, *, capture_stats=None):
     return target
 
 
-def load(path):
+def _read(path, *, coefficients):
     try:
         data = json.loads(path.read_text(encoding='utf-8'))
         spec = Sweep(**data['sweep'])
+        key = data['source'], spec
+        temp = data['temperature_c']
+        if (data['version'] != 1 or spec.mode != 'Reflection' or
+                not isinstance(key[0], str) or not isfinite(temp)):
+            raise ValueError('Invalid profile metadata')
+        if not coefficients:
+            return key, temp
         terms = tuple(tuple(complex(*pair) for pair in row) for row in data['terms'])
-        if (data['version'] != 1 or spec.mode != 'Reflection' or len(terms)!=spec.points
-                or not isinstance(data['source'],str) or not isfinite(data['temperature_c'])
-                or any(len(row)!=3 or not all(isfinite(abs(z)) for z in row) for row in terms)):
-            raise ValueError('Invalid profile metadata or coefficients')
-        return (data['source'],spec), Calibration(terms, UUID(data['id']).hex)
+        if len(terms) != spec.points or any(
+                len(row) != 3 or not all(isfinite(abs(z)) for z in row) for row in terms):
+            raise ValueError('Invalid coefficients')
+        return key, Calibration(terms, UUID(data['id']).hex)
     except (ValueError,TypeError,KeyError,AttributeError,OverflowError) as exc:
         raise ValueError(f'Invalid calibration file: {path.name}') from exc
+
+
+def describe(path):
+    return _read(path, coefficients=False)
+
+
+def load(path):
+    return _read(path, coefficients=True)

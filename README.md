@@ -32,7 +32,7 @@ Run `.\.venv\Scripts\python -m unittest discover -s tests -v`. Offline tests do 
 
 ## Calibration library and Smith chart
 
-Use **Stored calibrations...** to inspect saved profiles and load one matching the selected port and exact reflection grid. Windows profiles are stored under `%LOCALAPPDATA%\TinyBench\calibrations`. Filenames include local date, time with UTC offset, temperature in Celsius, and an ID. The temperature is the instrument reading at save time, not ambient temperature. If unavailable, enter a known temperature manually or cancel; the profile records its source. Use saved calibrations only with the same instrument, cables, adapters and calibration plane. Loading affects future sweeps only.
+Use **Stored calibrations...** to inspect saved profiles and load one. Loading sets the source, Reflection mode and exact sweep grid to match the saved profile. Windows profiles are stored under `%LOCALAPPDATA%\TinyBench\calibrations`. Filenames include local date, time with UTC offset, temperature in Celsius, and an ID. The temperature is the instrument reading at save time, not ambient temperature. If unavailable, enter a known temperature manually or cancel; the profile records its source. Use saved calibrations only with the same instrument, cables, adapters and calibration plane. Loading affects future sweeps only.
 
 Choose **Smith chart** from the plot selector to overlay calibrated reflection traces on the 50-ohm impedance grid. Grid labels are normalized impedance; the center is a 50-ohm match. The selected reference is dashed, not divided out. CSV in this view exports S11 real and imaginary parts per frequency.
 

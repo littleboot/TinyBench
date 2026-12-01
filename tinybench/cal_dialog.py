@@ -127,30 +127,91 @@ class Capture:
 
 
 def browse(bench):
-    win = tk.Toplevel(bench.root); win.title('Stored calibrations'); win.transient(bench.root); win.grab_set()
-    ttk.Label(win,text='Select a profile, then load it on the matching port and sweep grid.').pack(padx=10,pady=8)
-    listing = tk.Listbox(win,width=72,height=12,exportselection=False); listing.pack(fill='both',expand=True)
-    paths = sorted(bench.folder.glob('OSL_*.json'), reverse=True)
-    for path in paths: listing.insert('end', path.name)
-    detail = tk.StringVar(value='No stored calibrations yet.' if not paths else 'Select a saved calibration.')
-    ttk.Label(win,textvariable=detail).pack()
-    def selected(_=None):
-        if not listing.curselection(): return
-        path = paths[listing.curselection()[0]]
-        try: key, cal = library.load(path)
-        except (ValueError,OSError) as exc:
-            detail.set(str(exc)); return
-        port,spec = key
-        detail.set(f'{port} | {spec.start/1e6:g}-{spec.stop/1e6:g} MHz | {spec.points} points | Reflection')
-        return key,cal
+    win = tk.Toplevel(bench.root)
+    win.withdraw()
+    win.title('Stored calibrations')
+    win.transient(bench.root)
+    body = ttk.Frame(win, padding=12)
+    body.pack(fill='both', expand=True)
+    ttk.Label(body, text='Loading a profile sets the source, Reflection mode and sweep grid.').pack(anchor='w', pady=(0, 8))
+    frame = ttk.Frame(body)
+    frame.pack(fill='both', expand=True)
+    columns = [('Filename', 410), ('Source', 95), ('Frequency range (MHz)', 190),
+               ('Points', 65), ('Temp (°C)', 85)]
+    listing = ttk.Treeview(frame, columns=[c for c, _ in columns], show='headings', selectmode='browse')
+    for col, width in columns:
+        listing.heading(col, text=col, anchor='w')
+        listing.column(col, width=width, anchor='w')
+    scroll = ttk.Scrollbar(frame, command=listing.yview)
+    scroll.pack(side='right', fill='y')
+    listing.configure(yscrollcommand=scroll.set)
+    listing.pack(fill='both', expand=True)
+
+    errors = {}
+    first_valid = None
+    for path in sorted(bench.folder.glob('OSL_*.json'), reverse=True):
+        try:
+            (source, spec), temp = library.describe(path)
+            values = (source, f'{spec.start / 1e6:.10g} – {spec.stop / 1e6:.10g}', spec.points, f'{temp:.1f}')
+            first_valid = first_valid or path.name
+        except (ValueError, OSError) as exc:
+            errors[path.name] = str(exc)
+            values = ('Unreadable', '—', '—', '—')
+        listing.insert('', 'end', iid=path.name, values=(path.name, *values))
+
+    detail = tk.StringVar(value='No stored calibrations yet.')
+    ttk.Label(body, textvariable=detail).pack(anchor='w', pady=6)
+
     def activate():
-        item = selected()
-        if not item: return
-        key,cal = item
-        try: matched = key == bench.settings()
-        except (ValueError,OverflowError): matched = False
-        if not matched:
-            messagebox.showwarning('Different setup','Select the source, Reflection mode and sweep grid shown in the library before loading.',parent=win); return
-        bench.calibrations[key] = cal; bench.update_cal_state(); bench.status.set(f'Loaded {paths[listing.curselection()[0]].name}'); win.destroy()
-    listing.bind('<<ListboxSelect>>', selected)
-    ttk.Button(win,text='Load selected calibration',command=activate).pack(pady=8)
+        if not listing.selection():
+            return
+        name, = listing.selection()
+        try:
+            key, cal = library.load(bench.folder / name)
+        except (ValueError, OSError) as exc:
+            messagebox.showerror('Cannot load calibration', str(exc), parent=win)
+            return
+        source, spec = key
+        for field, value in ((bench.grid_mode, 'Points'), (bench.port, source), (bench.mode, spec.mode),
+                             (bench.low, str(spec.start / 1e6)), (bench.high, str(spec.stop / 1e6)),
+                             (bench.points, str(spec.points))):
+            if field.get() != value:
+                field.set(value)
+        bench.calibrations[key] = cal
+        bench.update_cal_state()
+        bench.status.set(f'Loaded {name}')
+        win.destroy()
+
+    load = ttk.Button(body, text='Load selected calibration', command=activate, state='disabled')
+    load.pack(anchor='e')
+    rows = listing.get_children()
+
+    def selected(_=None):
+        if not rows:
+            return
+        if not listing.selection():
+            listing.selection_set(listing.focus() or first_valid or rows[0])
+        name, = listing.selection()
+        listing.focus(name)
+        detail.set(errors.get(name, f'Selected: {name}'))
+        load.configure(state='disabled' if name in errors else 'normal')
+
+    def double_click(event):
+        if listing.identify_region(event.x, event.y) != 'cell':
+            return
+        row = listing.identify_row(event.y)
+        if row:
+            listing.selection_set(row)
+            if row not in errors:
+                activate()
+        return 'break'
+
+    listing.bind('<Double-Button-1>', double_click)
+    listing.bind('<<TreeviewSelect>>', selected)
+    selected()
+    sw, sh = win.winfo_screenwidth(), win.winfo_screenheight()
+    width, height = min(980, int(sw * .94)), min(500, int(sh * .8))
+    win.geometry(f'{width}x{height}+{(sw-width)//2}+{(sh-height)//2}')
+    win.deiconify()
+    win.grab_set()
+    listing.focus_set()
