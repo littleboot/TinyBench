@@ -1,4 +1,5 @@
 """miniVNA Tiny sweep protocol, using the default 10 Hz synthesizer units."""
+from time import monotonic
 from dataclasses import dataclass
 from math import cos, sin, pi
 
@@ -51,10 +52,18 @@ def decode(payload: bytes, points: int) -> list[complex]:
     return [complex(a-c,b-d)/2 for a,b,c,d in zip(*[iter(words)]*4)]
 
 
-def acquire(port: str, sweep: Sweep, *, standard=None, variant=0) -> tuple[str, list[complex]]:
+class SweepAborted(Exception):
+    pass
+
+
+def acquire(port: str, sweep: Sweep, *, standard=None, variant=0, on_samples=None, cancel=None) -> tuple[str, list[complex]]:
+    def check_abort():
+        if cancel is not None and cancel.is_set(): raise SweepAborted()
+    check_abort()
     if port == 'Simulator':
         data = []
         for f in sweep.frequencies():
+            check_abort()
             x = 2*pi*f/100_000_000
             response = complex(cos(x),sin(x))
             if sweep.mode == 'Reflection':
@@ -63,6 +72,8 @@ def acquire(port: str, sweep: Sweep, *, standard=None, variant=0) -> tuple[str, 
                 data.append(1500j + 80000*response*gamma/(1-0.1j*gamma))
             else:
                 data.append(80000*(1+0.4*response))
+            if on_samples and (len(data) % 32 == 0 or len(data) == sweep.points):
+                on_samples(data[((len(data)-1)//32)*32:])
         return 'Simulator', data
     with serial.Serial(port, 921600, timeout=1.5, write_timeout=2) as device:
         device.reset_input_buffer()
@@ -70,9 +81,30 @@ def acquire(port: str, sweep: Sweep, *, standard=None, variant=0) -> tuple[str, 
         identity = device.read_until(b'\n', 128).decode('ascii', 'replace').strip()
         if 'tiny' not in identity.lower():
             raise IOError('No miniVNA Tiny firmware response. Check port and close vna/J.')
+        check_abort()
+        device.timeout = .1
         device.write(sweep.command())
-        device.timeout = 4 + sweep.points*0.02
-        return identity, decode(device.read(12*sweep.points), sweep.points)
+        deadline = monotonic() + 4 + sweep.points*0.02
+        payload = bytearray()
+        decoded = 0
+        total = 12*sweep.points
+        while len(payload) < total:
+            check_abort()
+            remaining = deadline - monotonic()
+            if remaining <= 0:
+                break
+            chunk = device.read(min(12*32, total-len(payload)))
+            if not chunk:
+                continue
+            payload.extend(chunk)
+            complete = len(payload)//12
+            if on_samples and complete > decoded:
+                on_samples(decode(payload[12*decoded:12*complete], complete-decoded))
+                decoded = complete
+        check_abort()
+        if not payload:
+            raise IOError(f'{port}: {identity} identified, but no sweep data returned ({sweep.points} points). Try a smaller sweep; if it also fails, reconnect the VNA.')
+        return identity, decode(payload, sweep.points)
 
 
 

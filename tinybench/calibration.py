@@ -20,9 +20,9 @@ class Calibration:
             terms.append((l, a*(1-match), match))
         return cls(tuple(terms), uuid4().hex)
 
-    def correct(self, raw):
+    def correct(self, raw, *, partial=False):
         values = []
-        for m, (offset, gain, match) in zip(raw, self.terms, strict=True):
+        for m, (offset, gain, match) in zip(raw, self.terms[:len(raw)] if partial else self.terms, strict=True):
             d = m-offset
             den = gain+match*d
             values.append(d/den if den else complex(nan, nan))
