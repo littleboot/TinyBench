@@ -1,3 +1,4 @@
+from tempfile import TemporaryDirectory
 import tkinter as tk
 import unittest
 from unittest.mock import patch
@@ -9,6 +10,7 @@ from tinybench.device import acquire
 
 class CaptureRecoveryTests(unittest.TestCase):
     def test_incomplete_fourteenth_frame_is_retried_not_averaged(self):
+        self.enterContext(patch.dict('os.environ', LOCALAPPDATA=self.enterContext(TemporaryDirectory())))
         root = tk.Tk(); root.withdraw(); bench = Bench(root)
         self.addCleanup(bench.close)
         bench.port.set('Simulator'); bench.grid_mode.set('Max accuracy')

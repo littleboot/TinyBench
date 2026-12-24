@@ -45,13 +45,15 @@ def _read(path, *, coefficients):
         if (data['version'] != 1 or spec.mode != 'Reflection' or
                 not isinstance(key[0], str) or not isfinite(temp)):
             raise ValueError('Invalid profile metadata')
+        if not isinstance(spec.points, int):
+            raise ValueError('Invalid point count')
         if not coefficients:
             return key, temp
         terms = tuple(tuple(complex(*pair) for pair in row) for row in data['terms'])
         if len(terms) != spec.points or any(
                 len(row) != 3 or not all(isfinite(abs(z)) for z in row) for row in terms):
             raise ValueError('Invalid coefficients')
-        return key, Calibration(terms, UUID(data['id']).hex)
+        return key, Calibration(terms, UUID(data['id']).hex), data.get('created')
     except (ValueError,TypeError,KeyError,AttributeError,OverflowError) as exc:
         raise ValueError(f'Invalid calibration file: {path.name}') from exc
 
@@ -61,4 +63,21 @@ def describe(path):
 
 
 def load(path):
-    return _read(path, coefficients=True)
+    key, cal, _ = _read(path, coefficients=True)
+    return key, cal
+
+
+def load_latest(folder):
+    """Use the saved timestamp, not the time a profile was copied to disk."""
+    latest = None
+    newest = None
+    for path in folder.glob('OSL_*.json'):
+        try:
+            key, cal, created = _read(path, coefficients=True)
+            stamp = datetime.fromisoformat(created).timestamp()
+        except (OSError, ValueError, TypeError, OverflowError):
+            continue
+        if newest is None or stamp > newest:
+            newest = stamp
+            latest = path.name, key, cal
+    return latest

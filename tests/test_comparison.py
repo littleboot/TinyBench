@@ -2,7 +2,6 @@ import tkinter as tk
 import unittest
 from unittest.mock import patch
 from tempfile import TemporaryDirectory
-from pathlib import Path
 from tinybench import library
 from time import monotonic
 from tinybench.__main__ import Bench
@@ -10,6 +9,7 @@ from tinybench.__main__ import Bench
 
 class ComparisonTests(unittest.TestCase):
     def test_simulated_comparison(self):
+        self.enterContext(patch.dict('os.environ', LOCALAPPDATA=self.enterContext(TemporaryDirectory())))
         root = tk.Tk()
         root.withdraw()
         app = Bench(root)
@@ -22,8 +22,6 @@ class ComparisonTests(unittest.TestCase):
                 root.update()
             self.assertFalse(app.busy)
         app.port.set('Simulator')
-        folder = TemporaryDirectory(); self.addCleanup(folder.cleanup)
-        app.folder = Path(folder.name)
         self.assertEqual(app.grid_mode.get(), 'Max accuracy')
         self.assertEqual((app.points.get(),app.step.get()),('2001','500'))
         app.scan(); wait(); app.metric.set('Smith chart'); app.draw()

@@ -171,15 +171,7 @@ def browse(bench):
         except (ValueError, OSError) as exc:
             messagebox.showerror('Cannot load calibration', str(exc), parent=win)
             return
-        source, spec = key
-        for field, value in ((bench.grid_mode, 'Points'), (bench.port, source), (bench.mode, spec.mode),
-                             (bench.low, str(spec.start / 1e6)), (bench.high, str(spec.stop / 1e6)),
-                             (bench.points, str(spec.points))):
-            if field.get() != value:
-                field.set(value)
-        bench.calibrations[key] = cal
-        bench.update_cal_state()
-        bench.status.set(f'Loaded {name}')
+        bench.activate_calibration(name, key, cal)
         win.destroy()
 
     load = ttk.Button(body, text='Load selected calibration', command=activate, state='disabled')

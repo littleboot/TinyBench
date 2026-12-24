@@ -1,3 +1,4 @@
+from tempfile import TemporaryDirectory
 import tkinter as tk
 import unittest
 from threading import Event
@@ -9,6 +10,7 @@ from tinybench.device import SweepAborted
 
 class AbortTests(unittest.TestCase):
     def test_abort_waiting_continuous_sweep_then_scan_again(self):
+        self.enterContext(patch.dict('os.environ', LOCALAPPDATA=self.enterContext(TemporaryDirectory())))
         root = tk.Tk(); root.withdraw(); bench = Bench(root)
         self.addCleanup(bench.close)
         bench.port.set('Simulator')

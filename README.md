@@ -18,6 +18,8 @@ python -m venv .venv
 
 After setup, double-click `TinyBench.cmd` to launch. Select the simulator to explore the UI, or connect the miniVNA tiny over USB and select its COM port. Close vna/J or any other app using that port first.
 
+TinyBench automatically loads the most recent valid saved calibration on startup, including its source and sweep grid. To turn this off, open the gear menu in the top-right corner and uncheck **Load most recent calibration on startup**.
+
 ## Compare two antennas
 
 1. Select **Reflection** and set the sweep range and point count. For 2.4 GHz Wi-Fi, try **2400–2483.5 MHz**. The instrument's 3 GHz upper limit rules out 5 and 6 GHz Wi-Fi measurements.

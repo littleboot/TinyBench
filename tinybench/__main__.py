@@ -1,6 +1,7 @@
 """TinyBench desktop workstation."""
 import cmath
 import csv
+import json
 import math
 from threading import Event
 from queue import Empty, SimpleQueue
@@ -54,6 +55,19 @@ class Bench:
         self.closing = False
         bar = ttk.Frame(root, padding=(8, 2))
         bar.pack(fill='x')
+        self.preferences = self.folder.parent / 'settings.json'
+        try:
+            prefs = json.loads(self.preferences.read_text(encoding='utf-8'))
+        except (OSError, ValueError):
+            prefs = {}
+        enabled = not isinstance(prefs, dict) or prefs.get('autoload_calibration') is not False
+        self.autoload = tk.BooleanVar(root, value=enabled)
+        gear = ttk.Menubutton(bar, text='\u2699', width=2, style='Settings.TMenubutton')
+        gear.pack(side='right', anchor='n', pady=4)
+        menu = tk.Menu(gear, tearoff=False)
+        menu.add_checkbutton(label='Load most recent calibration on startup',
+                             variable=self.autoload, command=self.save_preferences)
+        gear.configure(menu=menu)
         self.fields = {}
         def field(label, value, options=None):
             col = ttk.Frame(bar, padding=4)
@@ -145,13 +159,43 @@ class Bench:
         for name,var in [('S11 / magnitude',self.show_mag),('Phase',self.show_phase)]:
             ttk.Checkbutton(row,text=name,variable=var,command=self.draw).pack(side='left')
         ttk.Button(panel,text='Automatic checks...',command=lambda: check_dialog.configure(self)).pack(fill='x')
-        self.check_result = tk.StringVar()
-        ttk.Label(footer,textvariable=self.check_result,wraplength=550).pack(side='right')
+        self.show_check_limits = tk.BooleanVar(value=True)
+        ttk.Checkbutton(panel, text='Show check limits', variable=self.show_check_limits,
+                        command=self.draw).pack(anchor='w')
+        results = ttk.Frame(footer)
+        results.pack(side='right')
+        self.check_labels = {mode: ttk.Label(results, wraplength=550) for mode in check_dialog.MODES}
         self.dual_layout = [ax.get_subplotspec() for ax in (self.mag,self.phase)]
         self.info = tk.StringVar()
         ttk.Label(panel,textvariable=self.info,wraplength=200).pack(anchor='w')
         self.canvas.get_tk_widget().pack(fill='both', expand=True)
+        if self.autoload.get():
+            latest = library.load_latest(self.folder)
+            if latest:
+                self.activate_calibration(*latest)
         self.draw()
+
+    def save_preferences(self):
+        try:
+            self.preferences.parent.mkdir(parents=True, exist_ok=True)
+            data = json.dumps({'autoload_calibration': self.autoload.get()})
+            temp = self.preferences.with_suffix('.tmp')
+            temp.write_text(data, encoding='utf-8')
+            temp.replace(self.preferences)
+        except OSError as exc:
+            self.autoload.set(not self.autoload.get())
+            messagebox.showerror('Cannot save settings', str(exc), parent=self.root)
+
+    def activate_calibration(self, name, key, cal):
+        source, spec = key
+        for field, value in ((self.grid_mode, 'Points'), (self.port, source), (self.mode, spec.mode),
+                             (self.low, str(spec.start / 1e6)), (self.high, str(spec.stop / 1e6)),
+                             (self.points, str(spec.points))):
+            if field.get() != value:
+                field.set(value)
+        self.calibrations[key] = cal
+        self.update_cal_state()
+        self.status.set(f'Loaded {name}')
 
     def show_connection(self, state):
         source = self.port.get()
@@ -421,7 +465,14 @@ class Bench:
             ax.set_subplotspec(self.dual_layout[i] if all(visible) else self.smith_ax.get_subplotspec())
         self.mag.tick_params(labelbottom=not visible[1])
         self.mag.set_xlabel('Frequency (MHz)' if not visible[1] else '')
-        self.check_result.set('\n'.join(f'{r.mode}: {r.evaluate(selected,self.traces.get(self.reference))}' for r in self.rules))
+        reference = self.traces.get(self.reference)
+        for label in self.check_labels.values():
+            label.pack_forget()
+        for rule in self.rules:
+            result = rule.evaluate(selected, reference)
+            label = self.check_labels[rule.mode]
+            label.configure(text=f'{rule.mode}: {result}', foreground=check_dialog.result_color(result))
+            label.pack(anchor='w')
         if is_smith: smith.grid(self.smith_ax)
         self.ylabel = {'Smith chart':'S11_real','VSWR':'VSWR (50 ohm)','Difference to reference':'Magnitude difference (dB)','Magnitude':'S11 (dB)' if active and active[1] else 'Raw detector (dB re 1 count)'}[metric]
         self.mag.set_ylabel(self.ylabel); self.phase.set_xlabel('Frequency (MHz)')
@@ -444,6 +495,8 @@ class Bench:
             entries.extend(self.markers.plot((self.mag,self.phase), self.smith_ax, x,y,phase,
                                              trace=trace, name=label, color=line.get_color()))
             count += 1
+        if count and visible[0] and self.show_check_limits.get():
+            check_dialog.plot_limits(self.mag, self.rules, metric, active, reference)
         if is_smith and not count:
             if not active:
                 hint = 'Select a calibrated reflection measurement.'

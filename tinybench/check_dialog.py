@@ -1,7 +1,51 @@
 """Configure independent automatic checks for the currently selected trace."""
+import math
 import tkinter as tk
 from tkinter import ttk, messagebox
+from . import theme
+from .calibration import vswr
 from .checks import Rule, MODES, PRESETS
+
+
+def result_color(result):
+    if result.startswith('PASS:'): return '#4ade80'
+    if result.startswith('FAIL:'): return '#f87171'
+    return theme.TEXT
+
+
+def plot_limits(ax, rules, metric, trace, reference):
+    """Draw only thresholds expressed in the units of the displayed trace."""
+    if not trace or not rules: return
+    (_, spec), cal, _, _ = trace
+    transmission = spec.mode == 'Transmission'
+    if transmission:
+        if (metric != 'Difference to reference' or not reference or reference is trace
+                or reference[:2] != trace[:2]): return
+    elif not cal or metric not in ('Magnitude', 'VSWR'):
+        return
+
+    edges = set()
+    lines = {}
+    for rule in rules:
+        if (rule.mode == MODES[2]) != transmission: continue
+        if rule.low < 1 or rule.high > 3000: continue
+        if rule.high < spec.start/1e6 or rule.low > spec.stop/1e6: continue
+        edges.update((rule.low, rule.high))
+        level = vswr(10**(-rule.limit/20)) if metric == 'VSWR' else -rule.limit
+        if not math.isfinite(level): continue
+        key = (rule.low, rule.high, level)
+        if rule.mode == MODES[1]:
+            lines[key] = f' | min matched BW {rule.width:g} MHz'
+        else:
+            lines.setdefault(key, '')
+
+    style = dict(color='#ffdf66', linestyle='--', linewidth=1, zorder=1.8)
+    for edge in sorted(edges):
+        ax.axvline(edge, **style)
+    for (low, high, level), bandwidth in lines.items():
+        value = f'VSWR {level:.3g}' if metric == 'VSWR' else f'{level:g} dB'
+        direction = 'Min' if transmission else 'Max'
+        ax.plot([low, high], [level, level], label=f'{direction} {value}{bandwidth}', **style)
 
 
 def configure(bench):
