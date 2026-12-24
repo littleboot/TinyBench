@@ -1,14 +1,54 @@
 """Modal calibration controls. Each draft is isolated from active measurements."""
 import tkinter as tk
+from cmath import phase
+from math import degrees, nan
 from time import monotonic
 from .averaging import SweepAverage
 from tkinter import ttk, messagebox, simpledialog
 
 from . import library
-from .calibration import Calibration
-from .device import temperature_c
+from .calibration import Calibration, db
+from .device import DeviceStalled, temperature_c
 
 STANDARDS = ('Open', 'Short', 'Load')
+
+
+class CalibrationPlot:
+    """Temporary raw detector view on the main measurement canvas."""
+    def __init__(self, bench, spec):
+        self.bench = bench
+        self.x = [f / 1e6 for f in spec.frequencies()]
+        bench.smith_ax.set_visible(False)
+        bench.marker_data = None
+        self.live, self.mean = [], []
+        for ax, layout, label in zip((bench.mag, bench.phase), bench.dual_layout,
+                                     ('Raw detector (dB re 1 count)', 'Phase (degrees)')):
+            ax.clear()
+            ax.set_visible(True)
+            ax.set_subplotspec(layout)
+            ax.set_xlim(self.x[0], self.x[-1])
+            ax.set_ylabel(label)
+            ax.grid(alpha=.32)
+            self.live.append(ax.plot([], [], label='Live sweep', color='#50c9ff')[0])
+            self.mean.append(ax.plot([], [], '--', label='Running average', color='#ffb454')[0])
+        bench.mag.tick_params(labelbottom=False)
+        bench.phase.set_xlabel('Frequency (MHz)')
+        bench.mag.legend(loc='upper left', fontsize='small')
+
+    def set_data(self, lines, values):
+        x = self.x[:len(values)]
+        lines[0].set_data(x, [db(z) for z in values])
+        lines[1].set_data(x, [degrees(phase(z)) if z else nan for z in values])
+
+    def show(self, standard, number, total, raw, average=None):
+        self.set_data(self.live, raw)
+        if average is not None:
+            self.set_data(self.mean, average)
+        self.bench.mag.set_title(f'Calibration: {standard} | Sweep {number}/{total}', loc='left')
+        for ax in (self.bench.mag, self.bench.phase):
+            ax.relim()
+            ax.autoscale_view(scalex=False)
+        self.bench.canvas.draw_idle()
 
 
 class Capture:
@@ -38,6 +78,21 @@ class Capture:
         self.stop = ttk.Button(body,text='Stop after current sweep',command=self.request_stop,state='disabled')
         self.stop.pack()
         self.window.protocol('WM_DELETE_WINDOW', self.cancel)
+        self.plot = None
+        self.window.update_idletasks()
+        canvas = bench.canvas.get_tk_widget()
+        left = bench.root.winfo_rootx()
+        self.window.geometry(f'+{max(0,left)}+{max(0,canvas.winfo_rooty())}')
+        # Reserve only the dialog width that extends beyond the sidebar.
+        overlap = max(0, self.window.winfo_reqwidth()+16-(canvas.winfo_rootx()-left))
+        canvas.pack_configure(padx=(overlap, 0))
+        self.window.bind('<Destroy>', self.restore)
+
+    def restore(self, event):
+        if event.widget is self.window and not self.bench.closing:
+            self.bench.canvas.get_tk_widget().pack_configure(padx=0)
+            if self.plot is not None:
+                self.bench.draw()
 
     def cancel(self):
         if self.bench.busy: self.request_stop()
@@ -52,6 +107,9 @@ class Capture:
         if self.bench.busy: return
         total = int(self.repeats.get())
         avg = SweepAverage(self.key[1].points)
+        if self.plot is None:
+            self.plot = CalibrationPlot(self.bench, self.key[1])
+        self.plot.show(standard, 1, total, [], [])
         started = monotonic()
         retries = 0
         retry_total = 0
@@ -63,6 +121,9 @@ class Capture:
         self.progress.configure(maximum=total,value=0)
 
         def finish(message):
+            if self.stopping or avg.count < total:
+                self.plot = None
+                self.bench.draw()
             self.feedback.set(f'{len(self.samples)}/3 standards ready. {message}')
             for btn in self.buttons.values(): btn.configure(state='normal')
             self.selector.configure(state='readonly')
@@ -73,18 +134,25 @@ class Capture:
             nonlocal retries, retry_total
             if self.stopping:
                 finish('Stopped. Partial average discarded.'); return
+            if isinstance(error, DeviceStalled):
+                finish(f'{standard} stopped. {error}'); return
             if retries >= 2:
                 finish(f'{standard} stopped on sweep {avg.count+1}/{total} after 3 attempts: {error}. Check the cable and port before retrying.'); return
             retries += 1
             retry_total += 1
+            preview([])
             run(error)
+
+        def preview(raw):
+            if not self.stopping:
+                self.plot.show(standard, avg.count+1, total, raw)
 
         def run(error=None):
             eta = (monotonic()-started)*(total-avg.count)/avg.count if avg.count else None
             suffix = f' | about {eta:.0f} s left' if eta is not None else ''
             if error: suffix += f' | retry {retries}/2: {error}'
             self.feedback.set(f'{standard}: sweep {avg.count+1} of {total}{suffix}. Keep the standard connected.')
-            self.bench.start_job(self.key, standard, received, failed)
+            self.bench.start_job(self.key, standard, received, failed, preview=preview)
 
         def received(values):
             nonlocal retries
@@ -92,6 +160,7 @@ class Capture:
             if self.stopping:
                 finish('Stopped. Partial average discarded.'); return
             avg.add(values)
+            self.plot.show(standard, avg.count, total, values, avg.mean)
             self.progress.configure(value=avg.count)
             if avg.count < total:
                 run(); return
@@ -113,7 +182,7 @@ class Capture:
         try:
             cal = Calibration.solve(*(self.samples[s] for s in STANDARDS))
             origin = 'simulator' if self.key[0]=='Simulator' else 'device'
-            try: temp = self.bench.pool.submit(temperature_c,self.key[0]).result()
+            try: temp = self.bench.pool.submit(self.bench.device.run, 8, temperature_c, self.key[0]).result()
             except OSError:
                 origin = 'manual'
                 temp = simpledialog.askfloat('Temperature unavailable','Enter calibration temperature (C), or cancel to retry:',parent=self.window)

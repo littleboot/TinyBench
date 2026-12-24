@@ -3,6 +3,9 @@ from time import monotonic
 from dataclasses import dataclass
 from math import cos, sin, pi
 
+from concurrent.futures import Future
+from threading import Thread
+
 import serial
 
 
@@ -52,6 +55,48 @@ def decode(payload: bytes, points: int) -> list[complex]:
     return [complex(a-c,b-d)/2 for a,b,c,d in zip(*[iter(words)]*4)]
 
 
+class DeviceStalled(TimeoutError):
+    pass
+
+
+class DeviceGuard:
+    """Called serially by the single I/O executor. Never overlap port owners."""
+    def __init__(self):
+        self.pending = None
+
+    def run(self, timeout, operation, *args, **kwargs):
+        # Windows CloseHandle can hang even after all serial reads completed.
+        # Keep that call off the executor thread, which Python joins on exit.
+        if self.pending is not None and not self.pending.done():
+            raise DeviceStalled('Serial port still blocked. Reconnect the VNA and retry.')
+        result = self.pending = Future()
+
+        def invoke():
+            try:
+                result.set_result(operation(*args, **kwargs))
+            except BaseException as exc:
+                result.set_exception(exc)
+
+        Thread(target=invoke, daemon=True, name='VNA serial I/O').start()
+        try:
+            return result.result(timeout=timeout)
+        except TimeoutError:
+            if result.done():
+                return result.result()
+            if kwargs.get('cancel') is not None:
+                kwargs['cancel'].set()
+            raise DeviceStalled('Serial port timed out. Reconnect the VNA and retry.') from None
+
+
+def sweep_read_timeout(points):
+    return 4 + points * 0.02
+
+
+def sweep_timeout(points):
+    # Include identification, writes and closing in addition to the read budget.
+    return sweep_read_timeout(points) + 10
+
+
 class SweepAborted(Exception):
     pass
 
@@ -84,7 +129,7 @@ def acquire(port: str, sweep: Sweep, *, standard=None, variant=0, on_samples=Non
         check_abort()
         device.timeout = .1
         device.write(sweep.command())
-        deadline = monotonic() + 4 + sweep.points*0.02
+        deadline = monotonic() + sweep_read_timeout(sweep.points)
         payload = bytearray()
         decoded = 0
         total = 12*sweep.points

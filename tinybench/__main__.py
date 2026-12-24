@@ -17,7 +17,7 @@ from serial.tools.list_ports import comports
 
 from . import axes_dialog, check_dialog, cal_dialog, library, smith, theme
 from .calibration import db, vswr
-from .device import SweepAborted, Sweep, acquire, temperature_c
+from .device import DeviceGuard, DeviceStalled, sweep_timeout, SweepAborted, Sweep, acquire, temperature_c
 from .markers import Markers
 from .thermal import ThermalHistory
 
@@ -43,6 +43,7 @@ class Bench:
         root.bind('<Escape>', lambda _: root.attributes('-fullscreen', False))
         root.bind('<F11>', lambda _: root.attributes('-fullscreen', not root.attributes('-fullscreen')))
         self.pool = ThreadPoolExecutor(max_workers=1)
+        self.device = DeviceGuard()
         self.traces = {}
         self.calibrations = {}
         self.folder = library.library_path()
@@ -257,7 +258,7 @@ class Bench:
                 self.thermal_due = now + 5
         if not self.busy and self.thermal_future is None and now >= self.thermal_due:
             def read():
-                value = temperature_c(source)
+                value = self.device.run(8, temperature_c, source)
                 return monotonic(), value
             self.thermal_job_generation = self.thermal_generation
             self.thermal_future = self.pool.submit(read)
@@ -311,7 +312,9 @@ class Bench:
         prefix = f'Sweeping {standard or "measurement"} on {key[0]}'
         self.status.set(f'{prefix}: waiting for first data (0 / {total} points)')
         samples = []
-        future = self.sweep_future = self.pool.submit(acquire,*key,standard=standard,variant=self.sequence,on_samples=updates.put,cancel=cancel)
+        future = self.sweep_future = self.pool.submit(
+            self.device.run, sweep_timeout(total), acquire, *key,
+            standard=standard, variant=self.sequence, on_samples=updates.put, cancel=cancel)
         def finish():
             previous = len(samples)
             try:
@@ -330,7 +333,9 @@ class Bench:
             self.busy = False
             self.update_sweep_buttons()
             try:
-                if cancel.is_set(): raise SweepAborted()
+                if future.cancelled(): raise SweepAborted()
+                if cancel.is_set() and not isinstance(future.exception(), DeviceStalled):
+                    raise SweepAborted()
                 identity, values = future.result()
                 if key[0] == self.port.get(): self.show_connection('Connected')
                 self.status.set(f'{key[0]} | {identity} | {key[1].points} points')
@@ -344,7 +349,7 @@ class Bench:
                 if isinstance(exc, OSError) and key[0] == self.port.get():
                     self.show_connection('Not responding')
                 self.status.set(f'Acquisition failed: {exc}')
-                if failed is not None: failed(str(exc))
+                if failed is not None: failed(exc)
         finish()
 
     def calibrate(self):
